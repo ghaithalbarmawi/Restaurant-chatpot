@@ -1,11 +1,35 @@
-# Urban Tandoor & Grill — Menu & Inventory API
+# Urban Tandoor & Grill
 
-Data engineering pipeline that ingests two Excel workbooks and a DOCX restaurant
-profile into a Neon PostgreSQL database (with `pgvector`), then serves the data
-through an async FastAPI application with menu, inventory, availability,
-semantic-search and admin-refresh endpoints.
+An end-to-end restaurant data platform built with Python, FastAPI, PostgreSQL,
+and `pgvector`. It ingests menu and inventory workbooks plus a restaurant
+profile, then serves menu, stock availability, semantic search, and admin
+refresh APIs alongside a lightweight browser interface.
 
-All data is **synthetic demo data**. The three source files live in `data/`.
+All included restaurant records are **synthetic demo data**. This repository is
+intended for evaluation and local development, not as a production service.
+
+## At a glance
+
+- Async ingestion from Excel and DOCX sources with idempotent database upserts.
+- FastAPI endpoints for menu, inventory, portion availability, search, and
+  background refresh jobs.
+- Optional semantic embeddings and a server-side AI concierge.
+- A dependency-free HTML, CSS, and JavaScript interface served by FastAPI.
+- Pytest coverage for API behavior, ingestion, availability, and end-to-end
+  workflows.
+
+## Contents
+
+- [Architecture](#architecture)
+- [Features](#features)
+- [Project layout](#project-layout)
+- [Quick start](#quick-start)
+- [API reference](#api-reference)
+- [Data model](#data-model-20-tables)
+- [Testing](#testing)
+- [Design notes](#design-notes)
+- [Limitations](#limitations--production-notes)
+- [Troubleshooting](#troubleshooting)
 
 ---
 
@@ -109,8 +133,7 @@ urban-tandoor-pipeline/
 ### 1. Prerequisites
 
 - Python 3.11+ and [`uv`](https://docs.astral.sh/uv/)
-- A PostgreSQL database with the `vector` extension available
-  (Neon works out of the box)
+- A PostgreSQL database with the `vector` extension enabled (Neon is supported)
 
 ### 2. Install
 
@@ -142,6 +165,10 @@ Edit `.env`:
 | `ADMIN_JOB_MAX_HISTORY` | `100` | In-memory job retention |
 | `GROQ_API_KEY` | — | Server-side key for the AI concierge (never sent to the browser) |
 | `GROQ_MODEL` | `openai/gpt-oss-120b` | Groq chat model used by the concierge |
+
+Keep `.env` local and never commit real credentials. Set `ADMIN_TOKEN` to a
+private value before using admin refresh endpoints; the browser Ops panel sends
+this token to the API.
 
 > The app connects through the pooled Neon host. Alembic strips `-pooler`
 > from the host automatically so migrations use a direct connection.

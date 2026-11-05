@@ -13,6 +13,7 @@
   --sage: #5d6b4e;
   --line: rgba(23, 19, 16, 0.18);
   --line-strong: rgba(23, 19, 16, 0.75);
+  --content-width: 1500px;
   --serif: "Fraunces", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
   --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
   --rail: 92px;
@@ -220,6 +221,9 @@ main {
   grid-template-columns: minmax(0, 1.45fr) minmax(220px, 0.55fr);
   gap: 2rem;
   align-items: start;
+  width: 100%;
+  max-width: var(--content-width);
+  margin-inline: auto;
 }
 
 .eyebrow,
@@ -368,6 +372,9 @@ h1 em {
 .hero-rule {
   height: 1px;
   margin: 3.2rem 0 0;
+  width: 100%;
+  max-width: var(--content-width);
+  margin-inline: auto;
   background: linear-gradient(90deg, var(--ink) 0%, var(--line) 38%, transparent 100%);
   position: relative;
 }
@@ -388,6 +395,12 @@ h1 em {
   padding: 5.5rem 5vw;
   border-top: 1px solid var(--line);
   position: relative;
+}
+
+.section > * {
+  width: 100%;
+  max-width: var(--content-width);
+  margin-inline: auto;
 }
 
 .sec-head {
@@ -1304,7 +1317,7 @@ body.ops-open .ops { transform: translateY(0); }
   .hero-note { text-align: left; }
   .stamp { width: 120px; }
 
-  .section { padding: 3.6rem 4vw; }
+  .section { padding: 3.6rem clamp(1.1rem, 4vw, 2.5rem); }
   .sec-head { grid-template-columns: 2.4rem minmax(0, 1fr); }
   .sec-note { grid-column: 2; padding-bottom: 0; }
 
@@ -1325,6 +1338,8 @@ body.ops-open .ops { transform: translateY(0); }
 @media (max-width: 560px) {
   .rail-nav { gap: 0.65rem; }
   .rail-nav a { font-size: 0.48rem; }
+  .section { padding-inline: 1rem; }
+  .hero { padding-inline: 1.25rem; }
   .lede { font-size: 0.95rem; }
   .stats { gap: 1.2rem; }
   .searchbar button { padding: 0.5rem 0.6rem; font-size: 0.52rem; }
