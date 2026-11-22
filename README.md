@@ -1,9 +1,9 @@
-# Urban Tandoor & Grill
+# Ember & Spice
 
 An end-to-end restaurant data platform built with Python, FastAPI, PostgreSQL,
 and `pgvector`. It ingests menu and inventory workbooks plus a restaurant
-profile, then serves menu, stock availability, semantic search, and admin
-refresh APIs alongside a lightweight browser interface.
+profile, then serves menu, stock availability, Archive search, and admin
+refresh APIs alongside the Ember & Spice browser interface.
 
 All included restaurant records are **synthetic demo data**. This repository is
 intended for evaluation and local development, not as a production service.
@@ -52,7 +52,7 @@ intended for evaluation and local development, not as a production service.
                        └────────────────────┬─────────────────────┘
                                             │ idempotent upserts
                        ┌────────────────────▼─────────────────────┐
-                       │     PostgreSQL (Neon) + pgvector         │
+                       │       PostgreSQL + pgvector              │
                        │  20 tables · HNSW index · GIN indexes    │
                        └────────────────────┬─────────────────────┘
                                             │ async SQLAlchemy 2.x
@@ -89,12 +89,13 @@ intended for evaluation and local development, not as a production service.
 - **Admin refresh** — background, non-blocking refreshes per domain
   (`menu | inventory | docs | all`) with an in-memory job lifecycle
   (`pending → running → success | error`) protected by `X-Admin-Token`.
-- **Hand-built frontend** — a dependency-free, paper-and-ember kitchen ledger
-  served at `/ui/`: menu passport drawer, live portion gauge, semantic archive
-  search, kitchen ops drawer and a grounded AI concierge.
+- **Hand-built frontend** — a dependency-free Ember & Spice dashboard served
+  at `/ui/`: menu and inventory views, Archive search, kitchen operations and
+  a restaurant-focused AI concierge.
 - **AI concierge** — Groq chat completions grounded in the live menu, branches
-  and branch stock. The API key stays server-side; the browser only calls
-  `/api/v1/assistant/chat`.
+  and branch stock. A server-side scope guard returns a local response to
+  unrelated questions without sending them to Groq. The API key stays
+  server-side; the browser only calls `/api/v1/assistant/chat`.
 - **Operational hygiene** — request IDs, CORS, gzip, DB-backed health check,
   structured OpenAPI docs.
 
@@ -103,7 +104,7 @@ intended for evaluation and local development, not as a production service.
 ## Project layout
 
 ```
-urban-tandoor-pipeline/
+restaurant-chatpot/
 ├── alembic/                  # migrations (async env.py)
 ├── app/
 │   ├── api/
@@ -171,8 +172,8 @@ Keep `.env` local and never commit real credentials. Set `ADMIN_TOKEN` to a
 private value before using admin refresh endpoints; the browser Ops panel sends
 this token to the API.
 
-> The app connects through the pooled Neon host. Alembic strips `-pooler`
-> from the host automatically so migrations use a direct connection.
+> For Neon, configure the app with its pooled connection URL. Alembic strips
+> `-pooler` from the host automatically so migrations use a direct connection.
 
 For deterministic offline development use:
 
@@ -208,19 +209,20 @@ document chunks only when the source checksum changes.
 ### 6. Run the API
 
 ```bash
-uv run uvicorn app.main:app --reload
+uv run uvicorn app.main:app --reload --port 8001
 ```
 
-- Swagger UI: <http://127.0.0.1:8000/docs>
-- OpenAPI: <http://127.0.0.1:8000/openapi.json>
-- Health: <http://127.0.0.1:8000/health>
-- API index: <http://127.0.0.1:8000/api/v1/>
-- Frontend: <http://127.0.0.1:8000/ui/>
+- Swagger UI: <http://127.0.0.1:8001/docs>
+- OpenAPI: <http://127.0.0.1:8001/openapi.json>
+- Health: <http://127.0.0.1:8001/health>
+- API index: <http://127.0.0.1:8001/api/v1/>
+- Frontend: <http://127.0.0.1:8001/ui/>
 
 ### 7. Frontend
 
-The interface is plain HTML, CSS and JavaScript under `app/static/` — no build
-step, no npm, no CDN dependencies at runtime. FastAPI serves it directly:
+The Ember & Spice interface is plain HTML, CSS and JavaScript under
+`app/static/` — no build step, no npm, no CDN dependencies at runtime. FastAPI
+serves it directly:
 
 ```text
 GET /        → 307 redirect to /ui/
@@ -281,8 +283,9 @@ Menu item filters: `category`, `q` (name search), `catalog_status`
 | `GET` | `/api/v1/search/health` | Chunk/index statistics |
 | `GET` | `/api/v1/search/documents` | Source documents + chunk counts |
 
-Results are ordered by cosine similarity descending
-(`similarity = 1 - cosine_distance`), rounded to 6 decimal places.
+Semantic results are ordered by cosine similarity (`similarity = 1 -
+cosine_distance`). When embeddings are unavailable, Archive uses PostgreSQL
+full-text keyword ranking instead.
 
 ### Admin
 
@@ -297,10 +300,10 @@ All admin routes require the header `X-Admin-Token`.
 Valid domains: `menu`, `inventory`, `docs`, `all`.
 
 ```bash
-curl -X POST http://127.0.0.1:8000/api/v1/admin/refresh/menu \
+curl -X POST http://127.0.0.1:8001/api/v1/admin/refresh/menu \
   -H "X-Admin-Token: change-me"
 
-curl http://127.0.0.1:8000/api/v1/admin/jobs/<job_id> \
+curl http://127.0.0.1:8001/api/v1/admin/jobs/<job_id> \
   -H "X-Admin-Token: change-me"
 ```
 
@@ -326,8 +329,9 @@ Request body:
 `history` is optional (max 12 turns, the server uses the last 8) and
 `branch_id` is optional. The service rebuilds a compact snapshot of the active
 menu, branches and low-stock lines for that branch and puts it in the system
-prompt, so answers stay tied to the demo data. Travels as `502`/`503`/`504` when
-Groq is unreachable, unconfigured or slow.
+prompt. A deterministic scope guard rejects unrelated questions locally.
+Requests return `502`/`503`/`504` when Groq is unreachable, unconfigured or
+slow.
 
 ---
 
@@ -396,7 +400,7 @@ tools, not part of the pytest suite.
 - **No pandas `to_sql`** — ingestion uses PostgreSQL `INSERT ... ON CONFLICT
   DO UPDATE` for deterministic idempotent upserts.
 - **Migration URLs** — `alembic/env.py` removes the `-pooler` suffix so
-  migrations use a direct Neon connection; the API keeps the pooled URL.
+  migrations use a direct database connection; the API keeps the pooled URL.
 - **Availability formula** — portions are the minimum across recipe lines of
   `floor(available_ingredient / qty_per_portion)`; zero/negative outcomes are
   reported as `OUT_OF_STOCK`/`NOT_ACTIVE` with a limiting ingredient where
