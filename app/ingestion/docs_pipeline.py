@@ -71,7 +71,11 @@ async def _insert_chunks(
     if not chunks:
         return 0
     texts = [c["content"] for c in chunks]
-    vectors = await embedder.embed_batch(texts)
+    settings = get_settings()
+    if settings.embedding_provider == "openai" and not settings.openai_api_key:
+        vectors = [None] * len(texts)
+    else:
+        vectors = await embedder.embed_batch(texts)
     if len(vectors) != len(texts):
         raise RuntimeError(
             f"embedder returned {len(vectors)} vectors for {len(texts)} texts"
@@ -90,7 +94,7 @@ async def _insert_chunks(
             token_count=int(chunk.get("token_count") or 0),
             section=chunk.get("section"),
             embedding=vec,
-            embedded_at=now,
+            embedded_at=now if vec is not None else None,
             metadata_json=meta,
         ))
     await session.flush()

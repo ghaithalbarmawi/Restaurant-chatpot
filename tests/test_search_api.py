@@ -2,16 +2,25 @@
 Phase 12 semantic search endpoints.
 Fake embeddings → structural correctness matters, not relevance.
 """
+from types import SimpleNamespace
+
 import pytest
 
 
 @pytest.mark.asyncio
-async def test_search_health(client):
+async def test_search_health(client, settings):
     r = await client.get("/api/v1/search/health")
     assert r.status_code == 200
     h = r.json()
     assert h["chunks_total"] == 128
-    assert h["chunks_with_embedding"] == 128
+    embedded = h["chunks_with_embedding"]
+    assert embedded <= h["chunks_total"]
+    if settings.embedding_provider == "fake":
+        assert embedded == 128
+    elif settings.embedding_provider == "openai" and not settings.openai_api_key:
+        assert embedded == 0
+    else:
+        assert embedded in (0, 128)
     assert h["distinct_documents"] == 2
     assert h["embedding_dim"] == 1536
     assert h["hnsw_index_present"] is True
@@ -30,6 +39,24 @@ async def test_search_semantic_post(client):
     # Scores must be sorted DESC
     scores = [r["score"] for r in body["results"]]
     assert scores == sorted(scores, reverse=True)
+
+
+@pytest.mark.asyncio
+async def test_search_uses_keyword_mode_without_openai_key(client, monkeypatch):
+    from app.services import search_service
+
+    monkeypatch.setattr(
+        search_service,
+        "get_settings",
+        lambda: SimpleNamespace(embedding_provider="openai", openai_api_key=""),
+    )
+    r = await client.post(
+        "/api/v1/search/semantic",
+        json={"query": "chicken biryani", "top_k": 5},
+    )
+    assert r.status_code == 200
+    assert r.json()["mode"] == "keyword"
+    assert r.json()["results"]
 
 
 @pytest.mark.asyncio

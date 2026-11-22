@@ -10,6 +10,9 @@ it in the system prompt, so answers are tied to the actual demo data.
 """
 from __future__ import annotations
 
+import re
+import unicodedata
+
 import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,10 +21,15 @@ from app.config import get_settings
 from app.models import Branch, BranchStock, MenuItem
 from app.schemas.assistant import ChatTurn
 
-SYSTEM_PROMPT = """You are the concierge for Urban Tandoor & Grill, a Pakistani \
-grill restaurant in Karachi with two 24/7 branches. All data is synthetic demo data.
+SYSTEM_PROMPT = """You are the restaurant concierge for Ember & Spice in Karachi.
+All restaurant data is synthetic demo data.
 
 Rules:
+- Only answer about this restaurant: its menu, prices, dietary information,
+  ingredients, availability, stock, branches, hours and ordering.
+- Do not answer general knowledge, news, dates, weather, entertainment or other
+  unrelated questions. Politely redirect those requests to restaurant topics.
+- For a mixed request, answer only the restaurant-related part.
 - Answer in at most 120 words, warm and precise. Use short lines.
 - Do not use markdown, asterisks, bold, headings or tables. Hyphen lines are fine.
 - Use ONLY the RESTAURANT DATA below for menu items, prices, branches, stock and
@@ -31,6 +39,63 @@ Rules:
   stock, not a reservation.
 - Speak like a knowledgeable host, not a chatbot. No markdown tables.
 """
+
+OUT_OF_SCOPE_REPLY = (
+    "I can only help with Ember & Spice's menu, prices, availability, branches, "
+    "and ordering. What would you like to know?"
+)
+
+_RESTAURANT_TERMS = (
+    "restaurant", "menu", "dish", "dishes", "food", "eat", "order", "recommend",
+    "recommendation", "suggest", "price", "cost", "availability", "available",
+    "stock", "out of stock", "portion", "portions", "ingredient", "allergen",
+    "allergy", "halal", "vegetarian", "vegan", "spicy", "mild", "breakfast",
+    "lunch", "dinner", "drink", "drinks", "beverage", "dessert", "branch",
+    "branches", "location", "delivery", "pickup", "kitchen", "biryani", "karahi",
+    "tandoor", "bbq", "grill", "naan", "kebab", "burger", "pizza", "rice",
+    "chicken", "beef", "mutton", "fish", "tea", "chai", "coffee", "water",
+    "margarita", "paratha", "deal", "combo", "opening", "hours", "serve",
+    "serving", "pair", "pairing", "sauce",
+)
+_RESTAURANT_TOPIC_RE = re.compile(
+    r"\b(?:" + "|".join(re.escape(term) for term in _RESTAURANT_TERMS) + r")\b"
+)
+_FOLLOW_UP_RE = re.compile(
+    r"^(?:which one(?: is better)?|what about (?:it|that|them|the other(?: one)?|both)|"
+    r"how about (?:it|that|the other(?: one)?|both)|the other(?: one)?|both|either|"
+    r"tell me more|more details|compare (?:them|both|the two)|"
+    r"can i get (?:it|that|that one))\??$"
+)
+_GREETING_RE = re.compile(r"^(?:hi|hello|hey|good (?:morning|afternoon|evening))[!.?]*$")
+_THANKS_RE = re.compile(r"^(?:thanks|thank you|thx|cheers)[!.?]*$")
+
+
+def _normalize_message(message: str) -> str:
+    return unicodedata.normalize("NFKC", message).casefold().strip()
+
+
+def _is_restaurant_related(message: str, history: list[ChatTurn]) -> bool:
+    normalized = _normalize_message(message)
+    if _RESTAURANT_TOPIC_RE.search(normalized):
+        return True
+    if not _FOLLOW_UP_RE.fullmatch(normalized):
+        return False
+    return any(
+        _RESTAURANT_TOPIC_RE.search(_normalize_message(turn.content))
+        for turn in history[-8:]
+    )
+
+
+def _small_talk_reply(message: str) -> str | None:
+    normalized = _normalize_message(message)
+    if _GREETING_RE.fullmatch(normalized):
+        return (
+            "Hi! I can help with Ember & Spice's menu, prices, and availability. "
+            "What are you craving?"
+        )
+    if _THANKS_RE.fullmatch(normalized):
+        return "You're welcome! Would you like another menu or availability suggestion?"
+    return None
 
 
 class AssistantError(Exception):
@@ -119,6 +184,12 @@ async def ask_concierge(
     history: list[ChatTurn],
     branch_id: str | None = None,
 ) -> dict:
+    small_talk = _small_talk_reply(message)
+    if small_talk:
+        return {"reply": small_talk, "model": "scope-guard"}
+    if not _is_restaurant_related(message, history):
+        return {"reply": OUT_OF_SCOPE_REPLY, "model": "scope-guard"}
+
     settings = get_settings()
     if not settings.groq_api_key:
         raise AssistantUnavailable(

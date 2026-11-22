@@ -83,8 +83,9 @@ intended for evaluation and local development, not as a production service.
 - **Document pipeline** — DOCX profile + one narrative chunk per menu item,
   split into chunks with configurable size/overlap and embedded as
   `VECTOR(1536)`.
-- **Semantic search** — cosine-distance ranking (`<=>`), min-score filtering,
-  pagination, document listing and index health.
+- **Search** — semantic cosine-distance ranking (`<=>`) with an OpenAI key,
+  or PostgreSQL full-text keyword ranking when embeddings are unavailable;
+  includes min-score filtering, document listing and index health.
 - **Admin refresh** — background, non-blocking refreshes per domain
   (`menu | inventory | docs | all`) with an in-memory job lifecycle
   (`pending → running → success | error`) protected by `X-Admin-Token`.
@@ -181,6 +182,8 @@ EMBEDDING_PROVIDER=fake
 
 `FakeEmbedder` produces deterministic hash-based vectors. Retrieval structure
 is testable, but semantic relevance is **not** meaningful with this provider.
+Without an OpenAI key, document chunks are still indexed as text and Archive
+uses PostgreSQL full-text keyword matching instead.
 
 ### 4. Migrate
 

@@ -10,12 +10,52 @@ structural correctness is what we test; relevance requires a real provider.
 """
 from __future__ import annotations
 
+from typing import Literal
+
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.ingestion.embedder import get_embedder
 from app.models import DocumentChunk, SourceDocument
 from app.schemas.search import ChunkResult
+
+
+async def _keyword_search(
+    session: AsyncSession,
+    *,
+    query: str,
+    top_k: int,
+    min_score: float,
+) -> list[ChunkResult]:
+    """Search stored text with PostgreSQL full-text ranking."""
+    document_text = func.to_tsvector("simple", DocumentChunk.content)
+    query_text = func.websearch_to_tsquery("simple", query)
+    rank = func.ts_rank_cd(document_text, query_text)
+    score = (rank / (1.0 + rank)).label("score")
+    stmt = (
+        select(DocumentChunk, SourceDocument.title, score)
+        .join(SourceDocument, SourceDocument.document_id == DocumentChunk.document_id)
+        .where(
+            document_text.op("@@")(query_text),
+            score >= min_score,
+        )
+        .order_by(score.desc(), DocumentChunk.ordinal.asc())
+        .limit(top_k)
+    )
+    rows = (await session.execute(stmt)).all()
+    return [
+        ChunkResult(
+            chunk_id=row.DocumentChunk.chunk_id,
+            document_id=row.DocumentChunk.document_id,
+            document_title=row.title,
+            section=row.DocumentChunk.section,
+            content=row.DocumentChunk.content,
+            token_count=row.DocumentChunk.token_count,
+            score=round(float(row.score), 6),
+        )
+        for row in rows
+    ]
 
 
 async def semantic_search(
@@ -24,12 +64,27 @@ async def semantic_search(
     query: str,
     top_k: int = 8,
     min_score: float = 0.0,
-) -> list[ChunkResult]:
-    """Returns top_k chunks with similarity >= min_score, ordered DESC."""
+) -> tuple[list[ChunkResult], Literal["semantic", "keyword"]]:
+    """Search semantically when possible, otherwise use local full-text ranking."""
+    settings = get_settings()
+    if settings.embedding_provider != "openai" or not settings.openai_api_key:
+        return await _keyword_search(
+            session, query=query, top_k=top_k, min_score=min_score,
+        ), "keyword"
+
+    embedded_count = (await session.execute(
+        select(func.count()).select_from(DocumentChunk)
+        .where(DocumentChunk.embedding.is_not(None))
+    )).scalar() or 0
+    if not embedded_count:
+        return await _keyword_search(
+            session, query=query, top_k=top_k, min_score=min_score,
+        ), "keyword"
+
     embedder = get_embedder()
     vectors = await embedder.embed_batch([query])
     if not vectors:
-        return []
+        return [], "semantic"
     qvec = vectors[0]
 
     # pgvector distance operator. Similarity = 1 - cosine_distance.
@@ -42,7 +97,7 @@ async def semantic_search(
     )
     rows = (await session.execute(stmt)).all()
     if not rows:
-        return []
+        return [], "semantic"
 
     # Load document titles in one round-trip.
     doc_ids = list({row.DocumentChunk.document_id for row in rows})
@@ -70,7 +125,7 @@ async def semantic_search(
         ))
     # Already DESC by similarity because we ORDER BY distance ASC and
     # filter preserves order.
-    return out
+    return out, "semantic"
 
 
 async def search_health(session: AsyncSession) -> dict:

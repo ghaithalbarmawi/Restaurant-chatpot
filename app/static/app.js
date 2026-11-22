@@ -1,5 +1,5 @@
 /* ============================================================
-   Urban Tandoor — frontend behaviour
+   Ember & Spice — frontend behaviour
    No frameworks, no bundler. Talks to the FastAPI service.
    ============================================================ */
 (() => {
@@ -440,8 +440,9 @@
       }
 
       const max = Math.max(...data.results.map((r) => Number(r.score) || 0), 0.0001);
+      const ranking = data.mode === "keyword" ? "keyword matches" : "semantic matches";
       box.innerHTML = `
-        <p class="results-head">${data.count} passage${data.count === 1 ? "" : "s"} · ranked by meaning</p>
+        <p class="results-head">${data.count} passage${data.count === 1 ? "" : "s"} · ${ranking}</p>
         ${data.results.map((r) => {
           const score = Math.max(0, Number(r.score) || 0);
           const width = Math.max(4, Math.round((score / max) * 100));

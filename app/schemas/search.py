@@ -1,4 +1,6 @@
 from __future__ import annotations
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -9,7 +11,7 @@ class ChunkResult(BaseModel):
     section: str | None = None
     content: str
     token_count: int
-    score: float = Field(description="Cosine similarity in [-1, 1]; higher = better")
+    score: float = Field(description="Search relevance score; higher is better")
 
 
 class SemanticSearchRequest(BaseModel):
@@ -22,6 +24,7 @@ class SemanticSearchResponse(BaseModel):
     query: str
     top_k: int
     min_score: float
+    mode: Literal["semantic", "keyword"]
     count: int
     results: list[ChunkResult]
 

@@ -15,12 +15,12 @@ router = APIRouter(prefix="/search", tags=["search"])
 
 @router.post("/semantic", response_model=SemanticSearchResponse)
 async def post_semantic(req: SemanticSearchRequest, session: SessionDep) -> SemanticSearchResponse:
-    results = await semantic_search(
+    results, mode = await semantic_search(
         session, query=req.query, top_k=req.top_k, min_score=req.min_score,
     )
     return SemanticSearchResponse(
         query=req.query, top_k=req.top_k, min_score=req.min_score,
-        count=len(results), results=results,
+        mode=mode, count=len(results), results=results,
     )
 
 
@@ -31,10 +31,10 @@ async def get_semantic(
     k: int = Query(8, ge=1, le=50),
     min_score: float = Query(0.0, ge=-1.0, le=1.0),
 ) -> SemanticSearchResponse:
-    results = await semantic_search(session, query=q, top_k=k, min_score=min_score)
+    results, mode = await semantic_search(session, query=q, top_k=k, min_score=min_score)
     return SemanticSearchResponse(
         query=q, top_k=k, min_score=min_score,
-        count=len(results), results=results,
+        mode=mode, count=len(results), results=results,
     )
 
 
