@@ -68,6 +68,31 @@ def test_validate_slots():
     ).valid
 
 
+def test_real_context_branch_ids_and_capacity_are_parsed():
+    context = (
+        "BRANCHES:\n"
+        "- UTG-KHI-001 | PECHS | 72 seats | 18 tables | 24/7\n"
+        "ACTIVE MENU (1 dishes) — id | name | category | price | prep min | dietary | allergens:\n"
+        "- MENU001 | Chicken Biryani | Pakistani | 420 PKR | 35 min | Non-Vegetarian | -"
+    )
+    history = [ChatTurn(role="user", content="I want delivery")]
+    decision = apply_turn(
+        "branch: UTG-KHI-001",
+        history,
+        context=context,
+        enabled=True,
+    )
+    assert decision.action == "ask_slot"
+    assert decision.state.slots["branch"] == "UTG-KHI-001"
+
+    over_capacity = validate_slots(
+        Flow.DINING,
+        {"branch": "UTG-KHI-001", "party size": "73"},
+        context=context,
+    )
+    assert over_capacity.invalid == ("party size",)
+
+
 def test_not_configured():
     decision = apply_turn(
         "What is the delivery fee?",

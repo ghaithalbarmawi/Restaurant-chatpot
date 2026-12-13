@@ -279,7 +279,9 @@ def derive_state(history: Any) -> FlowState:
     return FlowState(flow=flow, stage=stage, slots=slots)
 
 
-def _context_items(context: Any) -> tuple[list[str], list[dict[str, Any]]]:
+def _context_items(
+    context: Any,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     branches: list[dict[str, Any]] = []
     menu: list[dict[str, Any]] = []
     if isinstance(context, dict):
@@ -297,33 +299,42 @@ def _context_items(context: Any) -> tuple[list[str], list[dict[str, Any]]]:
                 menu.append({"item_name": str(item)})
     else:
         text = str(context or "")
+        section = ""
         for line in text.splitlines():
-            line = line.strip().lstrip("- ").strip()
+            line = line.strip()
+            upper_line = line.upper()
+            if upper_line.startswith("BRANCHES:"):
+                section = "branches"
+                continue
+            if upper_line.startswith("ACTIVE MENU"):
+                section = "menu"
+                continue
+            line = line.lstrip("- ").strip()
             if "|" not in line:
                 continue
             parts = [part.strip() for part in line.split("|")]
-            if parts and parts[0].upper().startswith(("BR-", "BRANCH", "BR_")):
-                branch: dict[str, Any] = {"branch_id": parts[0]}
-                if len(parts) > 1:
-                    branch["branch_name"] = parts[1]
+            if len(parts) >= 2 and (
+                section == "branches"
+                or parts[0].upper().startswith(("BR-", "BRANCH", "BR_"))
+            ):
+                branch: dict[str, Any] = {
+                    "branch_id": parts[0],
+                    "branch_name": parts[1],
+                }
                 if len(parts) > 2:
                     seats_match = re.search(r"(\d+)\s+seats?", parts[2])
                     if seats_match:
                         branch["seats"] = int(seats_match.group(1))
-                if len(parts) > 3:
-                    branch["hours"] = parts[3]
-                elif len(parts) > 4:
+                if len(parts) > 4:
                     branch["hours"] = parts[-1]
                 branches.append(branch)
-            elif len(parts) >= 2 and parts[0].upper().startswith(("IT-", "ITEM", "MENU")):
+            elif len(parts) >= 2 and (
+                section == "menu"
+                or parts[0].upper().startswith(("IT-", "ITEM", "MENU"))
+            ):
                 menu.append({"menu_id": parts[0], "item_name": parts[1]})
 
-    branch_ids = [
-        str(branch.get("branch_id", "")).strip()
-        for branch in branches
-        if branch.get("branch_id")
-    ]
-    return branch_ids, menu
+    return branches, menu
 
 
 def validate_slots(flow: Flow, slots: dict[str, str], *, context: Any) -> SlotReport:
@@ -331,17 +342,20 @@ def validate_slots(flow: Flow, slots: dict[str, str], *, context: Any) -> SlotRe
     missing = tuple(slot for slot in _slot_order(flow) if slot not in captured)
     invalid: list[str] = []
 
-    branch_ids, menu = _context_items(context)
+    branches, menu = _context_items(context)
     branch_value = captured.get("branch")
     if branch_value:
+        normalized_branch = branch_value.casefold()
         valid_branch = any(
-            branch_value.casefold() in {
-                branch_id.casefold(),
-                branch_id.replace("-", " ").casefold(),
+            normalized_branch
+            in {
+                str(branch.get("branch_id", "")).casefold(),
+                str(branch.get("branch_id", "")).replace("-", " ").casefold(),
+                str(branch.get("branch_name", "")).casefold(),
             }
-            for branch_id in branch_ids
+            for branch in branches
         )
-        if branch_ids and not valid_branch:
+        if branches and not valid_branch:
             invalid.append("branch")
 
     item_value = captured.get("items")
@@ -363,12 +377,21 @@ def validate_slots(flow: Flow, slots: dict[str, str], *, context: Any) -> SlotRe
         match = re.search(r"\d+", party_size)
         if match:
             party = int(match.group())
-            seats: list[int] = []
-            if isinstance(context, dict):
-                for branch in context.get("branches", []):
-                    if isinstance(branch, dict):
-                        seats.append(int(branch.get("seats") or 0))
-            if seats and party > max(seats):
+            selected_branch = captured.get("branch", "").casefold()
+            selected_seats = [
+                int(branch.get("seats") or 0)
+                for branch in branches
+                if selected_branch
+                and selected_branch
+                in {
+                    str(branch.get("branch_id", "")).casefold(),
+                    str(branch.get("branch_name", "")).casefold(),
+                }
+            ]
+            seat_limits = selected_seats or [
+                int(branch.get("seats") or 0) for branch in branches
+            ]
+            if seat_limits and party > max(seat_limits):
                 invalid.append("party size")
 
     time_value = captured.get("time") or captured.get("pickup time")
@@ -389,26 +412,20 @@ def validate_slots(flow: Flow, slots: dict[str, str], *, context: Any) -> SlotRe
             return hour * 60 + minute
 
         requested = _minutes(time_value)
-        branch_hours: list[str] = []
-        if isinstance(context, dict):
-            selected_branch = captured.get("branch")
-            for branch in context.get("branches", []):
-                if isinstance(branch, dict):
-                    branch_id = str(branch.get("branch_id", "")).casefold()
-                    branch_name = str(branch.get("branch_name", "")).casefold()
-                    if selected_branch and selected_branch.casefold() not in {
-                        branch_id,
-                        branch_name,
-                    }:
-                        continue
-                    if branch.get("hours"):
-                        branch_hours.append(str(branch["hours"]))
-        else:
-            for line in str(context).splitlines():
-                if "|" in line:
-                    parts = [part.strip() for part in line.split("|")]
-                    if len(parts) >= 5:
-                        branch_hours.append(parts[-1])
+        selected_branch = captured.get("branch", "").casefold()
+        branch_hours = [
+            str(branch["hours"])
+            for branch in branches
+            if branch.get("hours")
+            and (
+                not selected_branch
+                or selected_branch
+                in {
+                    str(branch.get("branch_id", "")).casefold(),
+                    str(branch.get("branch_name", "")).casefold(),
+                }
+            )
+        ]
 
         if requested is not None and branch_hours:
             for hours in branch_hours:
@@ -457,19 +474,17 @@ def _slot_prompt(slot: str) -> str:
 
 def _extract_slot(slot: str, message: str, context: Any) -> str | None:
     text = message.strip()
-    branch_ids, menu = _context_items(context)
+    branches, menu = _context_items(context)
     if slot == "branch":
-        for branch_id in branch_ids:
+        for branch in branches:
+            branch_id = str(branch.get("branch_id", "")).strip()
+            branch_name = str(branch.get("branch_name", "")).strip()
             if re.search(rf"\b{re.escape(branch_id)}\b", text, re.I):
                 return branch_id
             if re.search(rf"\b{re.escape(branch_id.replace('-', ' '))}\b", text, re.I):
                 return branch_id
-        if isinstance(context, dict):
-            for branch in context.get("branches", []):
-                if isinstance(branch, dict):
-                    name = str(branch.get("branch_name", "")).strip()
-                    if name and re.search(rf"\b{re.escape(name)}\b", text, re.I):
-                        return str(branch.get("branch_id") or name)
+            if branch_name and re.search(rf"\b{re.escape(branch_name)}\b", text, re.I):
+                return branch_id or branch_name
     if slot == "items":
         for item in menu:
             name = str(item.get("item_name", "")).strip()
