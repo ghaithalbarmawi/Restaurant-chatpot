@@ -12,7 +12,7 @@ class ChatTurn(BaseModel):
 
 class AssistantRequest(BaseModel):
     message: str = Field(min_length=1, max_length=1000)
-    history: list[ChatTurn] = Field(default_factory=list, max_length=12)
+    history: list[ChatTurn] = Field(default_factory=list, max_length=24)
     branch_id: str | None = None
 
 

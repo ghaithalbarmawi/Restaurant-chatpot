@@ -131,14 +131,16 @@ def _normalize(message: str) -> str:
     return unicodedata.normalize("NFKC", message).casefold().strip()
 
 
-def _history_text(history: Any) -> list[str]:
-    turns: list[str] = []
-    for turn in history[-12:] if hasattr(history, "__getitem__") else []:
+def _history_messages(history: Any) -> list[tuple[str, str]]:
+    messages: list[tuple[str, str]] = []
+    for turn in history[-24:] if hasattr(history, "__getitem__") else []:
         if hasattr(turn, "role") and hasattr(turn, "content"):
-            turns.append(f"{turn.role}: {turn.content}")
+            messages.append((str(turn.role), str(turn.content)))
         elif isinstance(turn, dict):
-            turns.append(f"{turn.get('role', '')}: {turn.get('content', '')}")
-    return turns
+            messages.append(
+                (str(turn.get("role", "")), str(turn.get("content", "")))
+            )
+    return messages
 
 
 def _slot_order(flow: Flow) -> tuple[str, ...]:
@@ -240,9 +242,12 @@ def classify_flow(message: str, state: FlowState | None = None) -> Flow | None:
     return None
 
 
-def derive_state(history: Any) -> FlowState:
-    text = "\n".join(_history_text(history)).casefold()
-    flow = classify_flow(text)
+def derive_state(history: Any, *, context: Any = None) -> FlowState:
+    messages = _history_messages(history)
+    user_text = "\n".join(
+        content for role, content in messages if role == "user"
+    ).casefold()
+    flow = classify_flow(user_text)
     if flow is None:
         return FlowState()
 
@@ -250,7 +255,7 @@ def derive_state(history: Any) -> FlowState:
     for slot in _slot_order(flow):
         labeled = re.search(
             rf"\b{re.escape(slot)}\b\s*(?:is|=|:)\s*([^\n,;]+)",
-            text,
+            user_text,
             re.I,
         )
         if labeled:
@@ -258,24 +263,48 @@ def derive_state(history: Any) -> FlowState:
             continue
 
         if slot == "party size":
-            match = re.search(r"\b(?:party\s+(?:of\s+)?)?(\d{1,2})\s*(?:people|guests)\b", text)
+            match = re.search(
+                r"\b(?:party\s+(?:of\s+)?)?(\d{1,2})\s*(?:people|guests)\b",
+                user_text,
+            )
             if match:
                 slots[slot] = match.group(1)
         elif slot == "quantity":
-            match = re.search(r"\bquantity\s*(?:is|=|:)?\s*(\d+)\b", text)
+            match = re.search(r"\bquantity\s*(?:is|=|:)?\s*(\d+)\b", user_text)
             if match:
                 slots[slot] = match.group(1)
         elif slot == "phone":
-            match = re.search(r"\b(?:phone|mobile|call)\b\s*(?:is|=|:)?\s*([+\d][\d\s-]{6,})", text)
+            match = re.search(
+                r"\b(?:phone|mobile|call)\b\s*(?:is|=|:)?\s*([+\d][\d\s-]{6,})",
+                user_text,
+            )
             if match:
                 slots[slot] = match.group(1).strip()
         elif slot == "customer name":
             match = re.search(
                 r"\b(?:name|customer name)\b\s*(?:is|=|:)\s*([a-z][a-z '-]{1,39})",
-                text,
+                user_text,
             )
             if match:
                 slots[slot] = match.group(1).strip()
+
+    pending_slot: str | None = None
+    for role, content in messages:
+        if role == "assistant":
+            normalized = _normalize(content).strip(" .!?")
+            pending_slot = next(
+                (
+                    slot
+                    for slot in _slot_order(flow)
+                    if normalized == _normalize(_slot_prompt(slot)).strip(" .!?")
+                ),
+                None,
+            )
+        elif role == "user" and pending_slot:
+            answer = _extract_slot(pending_slot, content, context)
+            if answer:
+                slots[pending_slot] = answer
+            pending_slot = None
 
     stage = Stage.FLOW_ACTIVE
     if all(slot in slots for slot in _slot_order(flow)):
@@ -655,7 +684,7 @@ def apply_turn(
 
     normalized = _normalize(message)
     if _CANCEL_RE.search(normalized):
-        state = derive_state(history)
+        state = derive_state(history, context=context)
         flow = state.flow
         title = flow.title() if flow else "Flow"
         result = FlowDecision(
@@ -665,7 +694,7 @@ def apply_turn(
         )
         return enforce_boundary(message, result, state=state)
 
-    state = derive_state(history)
+    state = derive_state(history, context=context)
     policy_flow = state.flow or classify_flow(message, state)
     if _NOT_CONFIGURED_RE.search(normalized):
         if policy_flow:
@@ -688,7 +717,7 @@ def apply_turn(
     if yes_switch_match or switch_match:
         target_match = yes_switch_match or switch_match
         target = Flow(target_match.group(1).casefold())
-        state = derive_state(history)
+        state = derive_state(history, context=context)
         if yes_switch_match:
             return FlowDecision(
                 action="switch_confirmed",

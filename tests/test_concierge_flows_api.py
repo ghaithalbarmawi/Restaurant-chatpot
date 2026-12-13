@@ -117,3 +117,66 @@ async def test_alternate_channel_triggers_start_the_flow(
     assert response.status_code == 200
     assert response.json()["model"] == "flow-guard"
     assert "branch" in response.json()["reply"].casefold()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("history", "message", "expected_prompt"),
+    [
+        (
+            [
+                {"role": "user", "content": "I want takeaway"},
+                {
+                    "role": "assistant",
+                    "content": "Which branch would you like to use?",
+                },
+                {"role": "user", "content": "UTG-KHI-001"},
+                {
+                    "role": "assistant",
+                    "content": "Which menu item would you like?",
+                },
+                {"role": "user", "content": "Chicken Biryani"},
+                {
+                    "role": "assistant",
+                    "content": "How many would you like?",
+                },
+            ],
+            "2",
+            "pickup time",
+        ),
+        (
+            [
+                {"role": "user", "content": "I want to book a table"},
+                {
+                    "role": "assistant",
+                    "content": "Which branch would you like to use?",
+                },
+                {"role": "user", "content": "UTG-KHI-001"},
+                {
+                    "role": "assistant",
+                    "content": "How many people are in your party?",
+                },
+            ],
+            "4 people",
+            "date",
+        ),
+    ],
+)
+async def test_flow_history_keeps_branch_and_channel_state(
+    client,
+    monkeypatch,
+    concierge_flag,
+    history,
+    message,
+    expected_prompt,
+):
+    monkeypatch.setenv("CONCIERGE_FLOWS_ENABLED", "true")
+    get_settings.cache_clear()
+    response = await client.post(
+        "/api/v1/assistant/chat",
+        json={"message": message, "history": history},
+    )
+    assert response.status_code == 200
+    assert response.json()["model"] == "flow-guard"
+    assert expected_prompt in response.json()["reply"].casefold()
+    assert "which branch" not in response.json()["reply"].casefold()

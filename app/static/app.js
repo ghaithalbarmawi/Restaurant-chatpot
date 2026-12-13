@@ -540,7 +540,7 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           message,
-          history: state.history.slice(-8),
+          history: state.history.slice(-24, -1),
           branch_id: state.branchId || null,
         }),
       });

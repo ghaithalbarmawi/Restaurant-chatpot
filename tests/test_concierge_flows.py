@@ -53,6 +53,55 @@ def test_derive_state():
     assert set(state.slots) == {"branch", "items"}
 
 
+def test_derive_state_recovers_unlabeled_answers_from_question_order():
+    context = (
+        "BRANCHES:\n"
+        "- UTG-KHI-001 | PECHS | 72 seats | 18 tables | 24/7\n"
+        "ACTIVE MENU (1 dishes):\n"
+        "- MENU001 | Chicken Biryani | Pakistani | 420 PKR"
+    )
+    history = [
+        ChatTurn(role="user", content="I want takeaway"),
+        ChatTurn(role="assistant", content="Which branch would you like to use?"),
+        ChatTurn(role="user", content="UTG-KHI-001"),
+        ChatTurn(role="assistant", content="Which menu item would you like?"),
+        ChatTurn(role="user", content="Chicken Biryani"),
+        ChatTurn(role="assistant", content="How many would you like?"),
+        ChatTurn(role="user", content="2"),
+        ChatTurn(role="assistant", content="What pickup time would you like?"),
+        ChatTurn(role="user", content="7:00 PM"),
+    ]
+
+    state = derive_state(history, context=context)
+
+    assert state.flow == Flow.TAKEAWAY
+    assert state.slots == {
+        "branch": "UTG-KHI-001",
+        "items": "Chicken Biryani",
+        "quantity": "2",
+        "pickup time": "7:00 PM",
+    }
+
+
+def test_dining_flow_recovers_branch_and_party_size_from_chat_history():
+    context = (
+        "BRANCHES:\n"
+        "- UTG-KHI-001 | PECHS | 72 seats | 18 tables | 24/7"
+    )
+    history = [
+        ChatTurn(role="user", content="I want to book a table"),
+        ChatTurn(role="assistant", content="Which branch would you like to use?"),
+        ChatTurn(role="user", content="PECHS"),
+        ChatTurn(role="assistant", content="How many people are in your party?"),
+        ChatTurn(role="user", content="4 people"),
+    ]
+
+    state = derive_state(history, context=context)
+
+    assert state.flow == Flow.DINING
+    assert state.slots == {"branch": "UTG-KHI-001", "party size": "4"}
+
+
 def test_validate_slots():
     context = {
         "branches": [{"branch_id": "BR-1", "branch_name": "Main", "seats": 40}],
