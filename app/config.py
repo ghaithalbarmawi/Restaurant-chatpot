@@ -2,8 +2,9 @@
 
 from functools import lru_cache
 from typing import Literal
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -44,6 +45,29 @@ class Settings(BaseSettings):
     groq_model: str = "openai/gpt-oss-120b"
     groq_base_url: str = "https://api.groq.com/openai/v1"
     groq_timeout_s: float = 30.0
+    # get_settings() is lru_cached; tests flipping this flag must call
+    # get_settings.cache_clear() before and after changing the environment.
+    concierge_flows_enabled: bool = False
+
+    @field_validator("database_url")
+    @classmethod
+    def normalize_async_database_url(cls, value: str) -> str:
+        if value.startswith("postgres://"):
+            value = value.replace("postgres://", "postgresql+asyncpg://", 1)
+        elif value.startswith("postgresql://"):
+            value = value.replace("postgresql://", "postgresql+asyncpg://", 1)
+
+        parts = urlsplit(value)
+        params = [(key, val) for key, val in parse_qsl(parts.query, keep_blank_values=True)]
+        normalized_params = []
+        for key, val in params:
+            if key == "sslmode":
+                normalized_params.append(("ssl", val))
+            elif key != "channel_binding":
+                normalized_params.append((key, val))
+
+        query = urlencode(normalized_params)
+        return urlunsplit((parts.scheme, parts.netloc, parts.path, query, parts.fragment))
 
 
 @lru_cache

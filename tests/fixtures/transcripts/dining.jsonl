@@ -1,0 +1,10 @@
+{"user":"I want to dine in","expect":{"action":"ask_slot","reply_contains":"branch"}}
+{"user":"branch: BR-1","expect":{"action":"ask_slot","reply_contains":"party"}}
+{"user":"party of four","expect":{"action":"ask_slot","reply_contains":"date"}}
+{"user":"date: tomorrow","expect":{"action":"ask_slot","reply_contains":"time"}}
+{"user":"time: 7:00 PM","expect":{"action":"ask_slot","reply_contains":"name"}}
+{"user":"my name is Ali","expect":{"action":"ask_slot","reply_contains":"phone"}}
+{"user":"phone: 03001234567","expect":{"action":"await_confirm","reply_contains":"confirm"}}
+{"user":"my postcode is 75500","expect":{"action":"ask_slot","reply_contains":"branch"}}
+{"user":"Is table availability configured?","expect":{"action":"not_configured","reply_contains":"not configured"}}
+{"user":"cancel","expect":{"action":"cancelled","reply_contains":"cancelled"}}

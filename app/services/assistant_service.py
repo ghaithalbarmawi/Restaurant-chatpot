@@ -20,30 +20,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.models import Branch, BranchStock, MenuItem
 from app.schemas.assistant import ChatTurn
+from app.services.guardrails import SCOPE_REFUSAL, SYSTEM_PROMPT, build_messages, is_in_scope
 
-SYSTEM_PROMPT = """You are the restaurant concierge for Ember & Spice in Karachi.
-All restaurant data is synthetic demo data.
-
-Rules:
-- Only answer about this restaurant: its menu, prices, dietary information,
-  ingredients, availability, stock, branches, hours and ordering.
-- Do not answer general knowledge, news, dates, weather, entertainment or other
-  unrelated questions. Politely redirect those requests to restaurant topics.
-- For a mixed request, answer only the restaurant-related part.
-- Answer in at most 120 words, warm and precise. Use short lines.
-- Do not use markdown, asterisks, bold, headings or tables. Hyphen lines are fine.
-- Use ONLY the RESTAURANT DATA below for menu items, prices, branches, stock and
-  availability. If a fact is absent, say you do not have it. Never invent dishes,
-  prices, discounts or promises.
-- Prices are PKR. Availability is a live estimate derived from recipes and branch
-  stock, not a reservation.
-- Speak like a knowledgeable host, not a chatbot. No markdown tables.
-"""
-
-OUT_OF_SCOPE_REPLY = (
-    "I can only help with Ember & Spice's menu, prices, availability, branches, "
-    "and ordering. What would you like to know?"
-)
+OUT_OF_SCOPE_REPLY = SCOPE_REFUSAL
 
 _RESTAURANT_TERMS = (
     "restaurant", "menu", "dish", "dishes", "food", "eat", "order", "recommend",
@@ -75,15 +54,7 @@ def _normalize_message(message: str) -> str:
 
 
 def _is_restaurant_related(message: str, history: list[ChatTurn]) -> bool:
-    normalized = _normalize_message(message)
-    if _RESTAURANT_TOPIC_RE.search(normalized):
-        return True
-    if not _FOLLOW_UP_RE.fullmatch(normalized):
-        return False
-    return any(
-        _RESTAURANT_TOPIC_RE.search(_normalize_message(turn.content))
-        for turn in history[-8:]
-    )
+    return is_in_scope(message, history)
 
 
 def _small_talk_reply(message: str) -> str | None:
@@ -177,37 +148,13 @@ async def build_context(session: AsyncSession, branch_id: str | None = None) -> 
     return "\n".join(lines)
 
 
-async def ask_concierge(
-    session: AsyncSession,
-    *,
-    message: str,
-    history: list[ChatTurn],
-    branch_id: str | None = None,
-) -> dict:
-    small_talk = _small_talk_reply(message)
-    if small_talk:
-        return {"reply": small_talk, "model": "scope-guard"}
-    if not _is_restaurant_related(message, history):
-        return {"reply": OUT_OF_SCOPE_REPLY, "model": "scope-guard"}
-
+async def generate_llm_reply(messages: list[dict]) -> dict:
+    """Call the configured Groq-compatible provider and return a normalized result."""
     settings = get_settings()
     if not settings.groq_api_key:
         raise AssistantUnavailable(
             "AI concierge is not configured yet (GROQ_API_KEY is missing)."
         )
-
-    if branch_id:
-        branch = await session.get(Branch, branch_id)
-        if branch is None:
-            raise AssistantBranchNotFound(f"Unknown branch: {branch_id}")
-
-    context = await build_context(session, branch_id)
-    messages: list[dict] = [
-        {"role": "system", "content": f"{SYSTEM_PROMPT}\n\nRESTAURANT DATA:\n{context}"}
-    ]
-    for turn in history[-8:]:
-        messages.append({"role": turn.role, "content": turn.content})
-    messages.append({"role": "user", "content": message})
 
     payload = {
         "model": settings.groq_model,
@@ -247,3 +194,57 @@ async def ask_concierge(
         raise AssistantUpstream("AI provider returned an empty answer.")
 
     return {"reply": reply, "model": data.get("model", settings.groq_model)}
+
+
+async def ask_concierge(
+    session: AsyncSession,
+    *,
+    message: str,
+    history: list[ChatTurn],
+    branch_id: str | None = None,
+) -> dict:
+    small_talk = _small_talk_reply(message)
+    if small_talk:
+        return {"reply": small_talk, "model": "scope-guard"}
+
+    settings = get_settings()
+    active_flow = False
+    if settings.concierge_flows_enabled:
+        from app.services.concierge_flows import derive_state
+
+        active_flow = derive_state(history).flow is not None or bool(
+            re.search(r"\b(?:delivery|deliver|dine|dining|reservation|takeaway|pickup)\b", message, re.I)
+        )
+    if not _is_restaurant_related(message, history) and not active_flow:
+        return {"reply": SCOPE_REFUSAL, "model": "scope-guard"}
+
+    if branch_id:
+        branch = await session.get(Branch, branch_id)
+        if branch is None:
+            raise AssistantBranchNotFound(f"Unknown branch: {branch_id}")
+
+    context = await build_context(session, branch_id)
+    system_prompt = SYSTEM_PROMPT
+
+    if settings.concierge_flows_enabled:
+        from app.services.concierge_flows import apply_turn, flow_prompt
+
+        decision = apply_turn(
+            message,
+            history,
+            context=context,
+            enabled=settings.concierge_flows_enabled,
+        )
+        if decision.action != "proceed":
+            return {"reply": decision.reply or SCOPE_REFUSAL, "model": "flow-guard"}
+        system_prompt = SYSTEM_PROMPT + (
+            flow_prompt(decision.state) if decision.state.flow else ""
+        )
+
+    messages = build_messages(
+        context,
+        history,
+        message,
+        system_prompt=system_prompt,
+    )
+    return await generate_llm_reply(messages)

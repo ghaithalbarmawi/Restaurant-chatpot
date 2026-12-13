@@ -1,0 +1,10 @@
+{"user":"I want delivery","expect":{"action":"ask_slot","reply_contains":"branch"}}
+{"user":"branch: BR-1","expect":{"action":"ask_slot","reply_contains":"item"}}
+{"user":"items: Biryani","expect":{"action":"ask_slot","reply_contains":"quantity"}}
+{"user":"quantity: 2","expect":{"action":"ask_slot","reply_contains":"name"}}
+{"user":"my name is Ali","expect":{"action":"ask_slot","reply_contains":"phone"}}
+{"user":"phone: 03001234567","expect":{"action":"ask_slot","reply_contains":"address"}}
+{"user":"address: 10 Main Road","expect":{"action":"await_confirm","reply_contains":"confirm"}}
+{"user":"party of four","expect":{"action":"ask_slot","reply_contains":"branch"}}
+{"user":"What is the delivery fee?","expect":{"action":"not_configured","reply_contains":"not configured"}}
+{"user":"cancel","expect":{"action":"cancelled","reply_contains":"cancelled"}}

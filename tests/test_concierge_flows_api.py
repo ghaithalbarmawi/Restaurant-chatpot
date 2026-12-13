@@ -1,0 +1,63 @@
+import pytest
+
+from app.config import get_settings
+from app.services.assistant_service import generate_llm_reply
+from app.services.guardrails import SCOPE_REFUSAL
+
+
+@pytest.fixture
+def concierge_flag(monkeypatch):
+    monkeypatch.delenv("CONCIERGE_FLOWS_ENABLED", raising=False)
+    get_settings.cache_clear()
+    yield
+    monkeypatch.delenv("CONCIERGE_FLOWS_ENABLED", raising=False)
+    get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_flag_off_keeps_existing_behavior(client, monkeypatch, concierge_flag):
+    async def fake_reply(messages):
+        del messages
+        return {"reply": "Provider reply", "model": "test-model"}
+
+    monkeypatch.setattr(
+        "app.services.assistant_service.generate_llm_reply",
+        fake_reply,
+    )
+    response = await client.post(
+        "/api/v1/assistant/chat",
+        json={"message": "What dishes do you have vegetarian?"},
+    )
+    assert response.status_code == 200
+    assert response.json()["model"] != "flow-guard"
+
+
+@pytest.mark.asyncio
+async def test_delivery_flow_guard(client, monkeypatch, concierge_flag):
+    monkeypatch.setenv("CONCIERGE_FLOWS_ENABLED", "true")
+    get_settings.cache_clear()
+
+    async def fake_reply(messages):
+        return {"reply": "unexpected", "model": "provider"}
+
+    monkeypatch.setattr("app.services.assistant_service.generate_llm_reply", fake_reply)
+    response = await client.post(
+        "/api/v1/assistant/chat",
+        json={"message": "I want delivery"},
+    )
+    assert response.status_code == 200
+    assert response.json()["model"] == "flow-guard"
+    assert "branch" in response.json()["reply"].casefold()
+
+
+@pytest.mark.asyncio
+async def test_off_topic_with_flow_on(client, monkeypatch, concierge_flag):
+    monkeypatch.setenv("CONCIERGE_FLOWS_ENABLED", "true")
+    get_settings.cache_clear()
+    response = await client.post(
+        "/api/v1/assistant/chat",
+        json={"message": "Who is the CEO of Meta?"},
+    )
+    assert response.status_code == 200
+    assert response.json()["model"] == "scope-guard"
+    assert response.json()["reply"] == SCOPE_REFUSAL

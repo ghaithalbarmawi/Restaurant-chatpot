@@ -1,0 +1,160 @@
+from app.schemas.assistant import ChatTurn
+from app.services.concierge_flows import (
+    CANCEL_TEMPLATE,
+    CLARIFY_FLOW,
+    INVALID_SLOT_2ND,
+    NOT_CONFIGURED,
+    TERMINAL_HANDOFF,
+    Flow,
+    FlowDecision,
+    FlowState,
+    Stage,
+    apply_turn,
+    classify_flow,
+    derive_state,
+    enforce_boundary,
+    validate_slots,
+)
+from app.services.guardrails import SCOPE_REFUSAL
+
+
+def test_classify_flow_triggers():
+    assert classify_flow("I want delivery") == Flow.DELIVERY
+    assert classify_flow("dine in tonight") == Flow.DINING
+    assert classify_flow("I need takeaway") == Flow.TAKEAWAY
+
+
+def test_order_and_multiple_flows_clarify():
+    history = []
+    assert apply_turn("order", history, context={}, enabled=True).reply == CLARIFY_FLOW
+    assert apply_turn(
+        "delivery or takeaway",
+        history,
+        context={},
+        enabled=True,
+    ).reply == CLARIFY_FLOW
+
+
+def test_derive_state():
+    assert derive_state([]).stage == Stage.IDLE
+    history = [
+        ChatTurn(role="user", content="I want delivery"),
+        ChatTurn(role="assistant", content="Which branch?"),
+        ChatTurn(role="user", content="branch: BR-1"),
+        ChatTurn(role="assistant", content="Which item?"),
+        ChatTurn(role="user", content="items: Chicken Biryani"),
+    ]
+    state = derive_state(history)
+    assert state.flow == Flow.DELIVERY
+    assert state.stage == Stage.FLOW_ACTIVE
+    assert set(state.slots) == {"branch", "items"}
+
+
+def test_validate_slots():
+    context = {
+        "branches": [{"branch_id": "BR-1", "branch_name": "Main", "seats": 40}],
+        "menu": [{"menu_id": "M-1", "item_name": "Biryani"}],
+    }
+    assert validate_slots(Flow.DINING, {"branch": "BR-1"}, context=context).valid
+    assert not validate_slots(Flow.DINING, {"branch": "BAD"}, context=context).valid
+    assert not validate_slots(
+        Flow.DINING,
+        {"party size": "41"},
+        context=context,
+    ).valid
+    assert validate_slots(
+        Flow.DINING,
+        {"party size": "40"},
+        context=context,
+    ).valid
+
+
+def test_not_configured():
+    decision = apply_turn(
+        "What is the delivery fee?",
+        [],
+        context={},
+        enabled=True,
+    )
+    assert decision.reply == NOT_CONFIGURED
+
+
+def test_cross_flow_switch_and_cancel():
+    state = FlowState(flow=Flow.DELIVERY, stage=Stage.FLOW_ACTIVE, slots={"branch": "BR-1"})
+    decision = enforce_boundary(
+        "switch to dining",
+        FlowDecision(action="proceed", state=state),
+        state=state,
+    )
+    assert decision.action == "confirm_switch"
+    assert decision.state.slots == state.slots
+
+    switched = enforce_boundary(
+        "yes, switch to dining",
+        FlowDecision(action="proceed", state=decision.state),
+        state=decision.state,
+    )
+    assert switched.state.flow == Flow.DINING
+    assert switched.state.slots == {}
+
+    cancelled = enforce_boundary(
+        "cancel",
+        FlowDecision(action="proceed", state=state),
+        state=state,
+    )
+    assert cancelled.action == "cancelled"
+    assert cancelled.state.slots == {}
+    assert "cancelled" in cancelled.reply
+
+
+def test_terminal_handoff():
+    history = [
+        ChatTurn(role="user", content="I want delivery"),
+        ChatTurn(role="user", content="branch: BR-1"),
+        ChatTurn(role="user", content="items: Biryani"),
+        ChatTurn(role="user", content="quantity: 2"),
+        ChatTurn(role="user", content="customer name: Ali"),
+        ChatTurn(role="user", content="phone: 03001234567"),
+        ChatTurn(role="user", content="address: 10 Main Road"),
+    ]
+    decision = apply_turn("confirm", history, context={
+        "branches": [{"branch_id": "BR-1", "branch_name": "Main", "seats": 40}],
+        "menu": [{"menu_id": "M-1", "item_name": "Biryani"}],
+    }, enabled=True)
+    assert decision.action == "handoff"
+    assert decision.reply == TERMINAL_HANDOFF
+    assert "+92" not in decision.reply
+    assert "call" not in decision.reply.casefold()
+    assert "@" not in decision.reply
+
+
+def test_foreign_slot_counts():
+    dining = FlowState(flow=Flow.DINING, stage=Stage.FLOW_ACTIVE, slots={})
+    first = enforce_boundary(
+        "my postcode is 75500",
+        FlowDecision(action="proceed", state=dining),
+        state=dining,
+    )
+    assert first.action == "ask_slot"
+    assert "postcode" not in first.state.slots
+
+    second = enforce_boundary(
+        "my postcode is 75500",
+        FlowDecision(action="proceed", state=first.state),
+        state=first.state,
+    )
+    assert second.action == "fail_closed"
+    assert second.reply == INVALID_SLOT_2ND
+
+    delivery = FlowState(flow=Flow.DELIVERY, stage=Stage.FLOW_ACTIVE, slots={})
+    first = enforce_boundary(
+        "party of four",
+        FlowDecision(action="proceed", state=delivery),
+        state=delivery,
+    )
+    assert first.action == "ask_slot"
+    assert "party size" not in first.state.slots
+
+
+def test_scope_refusal_constant_is_stable():
+    assert "I can only help with Ember & Spice" in SCOPE_REFUSAL
