@@ -90,3 +90,30 @@ async def test_channel_information_is_specific(
     assert response.status_code == 200
     assert response.json()["model"] == "flow-guard"
     assert expected in response.json()["reply"].casefold()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "message",
+    [
+        "I'd like to pick up",
+        "I want take-away",
+        "I want to book a table",
+        "I'd like to make a reservation",
+    ],
+)
+async def test_alternate_channel_triggers_start_the_flow(
+    client,
+    monkeypatch,
+    concierge_flag,
+    message,
+):
+    monkeypatch.setenv("CONCIERGE_FLOWS_ENABLED", "true")
+    get_settings.cache_clear()
+    response = await client.post(
+        "/api/v1/assistant/chat",
+        json={"message": message},
+    )
+    assert response.status_code == 200
+    assert response.json()["model"] == "flow-guard"
+    assert "branch" in response.json()["reply"].casefold()

@@ -81,11 +81,15 @@ class FlowDecision:
 _ORDER_RE = re.compile(r"\border\b", re.I)
 _DELIVERY_RE = re.compile(r"\b(?:delivery|deliver|deliver to me)\b", re.I)
 _DINING_RE = re.compile(
-    r"\b(?:dine(?:\s+in)?|dining|eat\s+in|table\s+for|book\s+a\s+table|reservation|"
-    r"table\s+availability|table\s+available)\b",
+    r"\b(?:dine(?:[\s-]+in)?|dining|eat[\s-]+in|table\s+for|"
+    r"(?:book|reserve)\s+(?:a\s+)?table|(?:table\s+)?reservations?|"
+    r"table\s+(?:availability|available))\b",
     re.I,
 )
-_TAKEAWAY_RE = re.compile(r"\b(?:takeaway|take\s+away|pickup|pick\s+up|to\s+go)\b", re.I)
+_TAKEAWAY_RE = re.compile(
+    r"\b(?:take[\s-]?away|pick[\s-]?up|to[\s-]+go)\b",
+    re.I,
+)
 
 _FOREIGN_SLOT_RE = {
     Flow.DELIVERY: re.compile(
@@ -113,7 +117,7 @@ _NOT_CONFIGURED_RE = re.compile(
 )
 _FLOW_INFO_RE = re.compile(
     r"\b(?:how|what|tell\s+me|explain|details?|policy|policies|fee|fees|cost|charge|"
-    r"minimum|lead\s*time|available|availability|book|reserve|reservation)\b",
+    r"minimum|lead\s*time|available|availability)\b",
     re.I,
 )
 _SWITCH_RE = re.compile(r"\bswitch\s+to\s+(delivery|dining|takeaway)\b", re.I)

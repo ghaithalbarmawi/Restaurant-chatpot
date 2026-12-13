@@ -20,7 +20,11 @@ from app.services.guardrails import SCOPE_REFUSAL
 def test_classify_flow_triggers():
     assert classify_flow("I want delivery") == Flow.DELIVERY
     assert classify_flow("dine in tonight") == Flow.DINING
+    assert classify_flow("I want to book a table") == Flow.DINING
+    assert classify_flow("I'd like to make a reservation") == Flow.DINING
     assert classify_flow("I need takeaway") == Flow.TAKEAWAY
+    assert classify_flow("I'd like to pick up") == Flow.TAKEAWAY
+    assert classify_flow("I want take-away") == Flow.TAKEAWAY
 
 
 def test_order_and_multiple_flows_clarify():

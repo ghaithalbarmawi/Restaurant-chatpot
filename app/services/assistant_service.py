@@ -225,14 +225,10 @@ async def ask_concierge(
     settings = get_settings()
     active_flow = False
     if settings.concierge_flows_enabled:
-        from app.services.concierge_flows import derive_state
+        from app.services.concierge_flows import classify_flow, derive_state
 
         active_flow = derive_state(history).flow is not None or bool(
-            re.search(
-                r"\b(?:delivery|deliver|dine|dining|reservation|takeaway|pickup)\b",
-                message,
-                re.I,
-            )
+            classify_flow(message)
         )
     if not _is_restaurant_related(message, history) and not active_flow:
         return {"reply": SCOPE_REFUSAL, "model": "scope-guard"}
