@@ -117,9 +117,22 @@ _NOT_CONFIGURED_RE = re.compile(
 )
 _FLOW_INFO_RE = re.compile(
     r"\b(?:how|what|tell\s+me|explain|details?|policy|policies|fee|fees|cost|charge|"
-    r"minimum|lead\s*time|available|availability)\b",
+    r"minimum|lead\s*time|available|availability|book|reserve|reservation)\b",
     re.I,
 )
+_FLOW_TOPIC_RE = {
+    Flow.DELIVERY: re.compile(r"\b(?:delivery|deliver(?:\s+to)?)\b", re.I),
+    Flow.DINING: re.compile(
+        r"\b(?:dine(?:[\s-]+in)?|dining|reservations?|"
+        r"(?:book|reserve)\s+(?:a\s+)?table|table\s+for|"
+        r"table\s+(?:availability|available)|seat\s+availability)\b",
+        re.I,
+    ),
+    Flow.TAKEAWAY: re.compile(
+        r"\b(?:take[\s-]?away|pick[\s-]?up|pickup|to[\s-]+go)\b",
+        re.I,
+    ),
+}
 _SWITCH_RE = re.compile(r"\bswitch\s+to\s+(delivery|dining|takeaway)\b", re.I)
 _YES_SWITCH_RE = re.compile(
     r"\byes\b.*\bswitch\s+to\s+(delivery|dining|takeaway)\b",
@@ -705,7 +718,11 @@ def apply_turn(
             )
         return FlowDecision(action="not_configured", reply=NOT_CONFIGURED, state=state)
 
-    if policy_flow and _FLOW_INFO_RE.search(normalized):
+    if (
+        policy_flow
+        and _FLOW_INFO_RE.search(normalized)
+        and _FLOW_TOPIC_RE[policy_flow].search(normalized)
+    ):
         return FlowDecision(
             action="channel_info",
             reply=channel_details(policy_flow),

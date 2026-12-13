@@ -36,7 +36,9 @@ _RESTAURANT_TERMS = (
     "stock", "out of stock", "portion", "portions", "ingredient", "allergen",
     "allergy", "halal", "vegetarian", "vegan", "spicy", "mild", "breakfast",
     "lunch", "dinner", "drink", "drinks", "beverage", "dessert", "branch",
-    "branches", "location", "delivery", "pickup", "kitchen", "biryani", "karahi",
+    "branches", "location", "delivery", "pickup", "pick-up", "takeaway",
+    "take-away", "dining", "reservation", "table", "seat", "open", "closed",
+    "24/7", "kitchen", "biryani", "karahi",
     "tandoor", "bbq", "grill", "naan", "kebab", "burger", "pizza", "rice",
     "chicken", "beef", "mutton", "fish", "tea", "chai", "coffee", "water",
     "margarita", "paratha", "deal", "combo", "opening", "hours", "serve",
@@ -51,8 +53,15 @@ _FOLLOW_UP_RE = re.compile(
     r"tell me more|more details|compare (?:them|both|the two)|"
     r"can i get (?:it|that|that one))\??$"
 )
+_SHORT_ACK_RE = re.compile(
+    r"^(?:yes|no|yes,? it is|no,? it is not|yes,? it does|no,? it does not|"
+    r"yes,? we do|no,? we do not|no,? we don't|yes,? we have|no,? we don't have|"
+    r"sure|certainly)[.!?]*$",
+    re.I,
+)
 _GREETING_RE = re.compile(r"^(?:hi|hello|hey|good (?:morning|afternoon|evening))[!.?]*$")
 _THANKS_RE = re.compile(r"^(?:thanks|thank you|thx|cheers)[!.?]*$")
+MAX_REPLY_WORDS = 120
 
 
 def _normalize_message(message: str) -> str:
@@ -73,15 +82,21 @@ def is_in_scope(message: str, history: list) -> bool:
 
 
 def is_reply_in_scope(reply: str) -> bool:
-    del reply
-    return True
+    normalized = _normalize_message(reply)
+    return bool(
+        normalized
+        and (
+            _RESTAURANT_TOPIC_RE.search(normalized)
+            or _SHORT_ACK_RE.fullmatch(normalized)
+        )
+    )
 
 
 def limit_reply_length(reply: str) -> str:
     words = reply.split()
-    if len(words) <= 40:
+    if len(words) <= MAX_REPLY_WORDS:
         return reply
-    return " ".join(words[:40])
+    return " ".join(words[:MAX_REPLY_WORDS]).rstrip(".,;:!?") + "…"
 
 
 def build_messages(context: str, history: list, message: str, *, system_prompt: str | None = None) -> list[dict]:

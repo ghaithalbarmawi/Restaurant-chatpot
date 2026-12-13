@@ -20,7 +20,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.models import Branch, BranchStock, MenuItem, ServiceRule
 from app.schemas.assistant import ChatTurn
-from app.services.guardrails import SCOPE_REFUSAL, SYSTEM_PROMPT, build_messages, is_in_scope
+from app.services.guardrails import (
+    SCOPE_REFUSAL,
+    SYSTEM_PROMPT,
+    build_messages,
+    is_in_scope,
+    is_reply_in_scope,
+    limit_reply_length,
+)
 
 OUT_OF_SCOPE_REPLY = SCOPE_REFUSAL
 
@@ -262,4 +269,10 @@ async def ask_concierge(
         message,
         system_prompt=system_prompt,
     )
-    return await generate_llm_reply(messages)
+    result = await generate_llm_reply(messages)
+    if not is_reply_in_scope(result["reply"]):
+        return {"reply": SCOPE_REFUSAL, "model": "scope-guard"}
+    return {
+        "reply": limit_reply_length(result["reply"]),
+        "model": result["model"],
+    }
