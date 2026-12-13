@@ -18,7 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.models import Branch, BranchStock, MenuItem
+from app.models import Branch, BranchStock, MenuItem, ServiceRule
 from app.schemas.assistant import ChatTurn
 from app.services.guardrails import SCOPE_REFUSAL, SYSTEM_PROMPT, build_messages, is_in_scope
 
@@ -122,6 +122,21 @@ async def build_context(session: AsyncSession, branch_id: str | None = None) -> 
             f"{m.dietary_hint or '-'} | {m.allergen_hint or '-'}"
         )
 
+    if get_settings().concierge_flows_enabled:
+        service_rules = (
+            await session.execute(select(ServiceRule).order_by(ServiceRule.rule_id))
+        ).scalars().all()
+        lines.extend(["", "SERVICE AND ORDERING RULES:"])
+        if service_rules:
+            for rule in service_rules:
+                comment = f" | {rule.comment}" if rule.comment else ""
+                lines.append(
+                    f"- {rule.rule_name}: {rule.value} | applies to: {rule.applies_to} | "
+                    f"verification: {rule.verification_status}{comment}"
+                )
+        else:
+            lines.append("- No service rules are configured.")
+
     if branch_id:
         stock = (
             await session.execute(
@@ -213,7 +228,11 @@ async def ask_concierge(
         from app.services.concierge_flows import derive_state
 
         active_flow = derive_state(history).flow is not None or bool(
-            re.search(r"\b(?:delivery|deliver|dine|dining|reservation|takeaway|pickup)\b", message, re.I)
+            re.search(
+                r"\b(?:delivery|deliver|dine|dining|reservation|takeaway|pickup)\b",
+                message,
+                re.I,
+            )
         )
     if not _is_restaurant_related(message, history) and not active_flow:
         return {"reply": SCOPE_REFUSAL, "model": "scope-guard"}

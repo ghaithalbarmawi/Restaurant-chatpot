@@ -61,3 +61,32 @@ async def test_off_topic_with_flow_on(client, monkeypatch, concierge_flag):
     assert response.status_code == 200
     assert response.json()["model"] == "scope-guard"
     assert response.json()["reply"] == SCOPE_REFUSAL
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("How does delivery work?", "delivery address"),
+        ("Sorry, I don't have delivery-fee information.", "delivery fee"),
+        ("How does takeaway work?", "pickup time"),
+        ("Can I check table availability?", "live table availability"),
+    ],
+)
+async def test_channel_information_is_specific(
+    client,
+    monkeypatch,
+    concierge_flag,
+    message,
+    expected,
+):
+    monkeypatch.setenv("CONCIERGE_FLOWS_ENABLED", "true")
+    get_settings.cache_clear()
+
+    response = await client.post(
+        "/api/v1/assistant/chat",
+        json={"message": message},
+    )
+    assert response.status_code == 200
+    assert response.json()["model"] == "flow-guard"
+    assert expected in response.json()["reply"].casefold()

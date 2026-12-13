@@ -95,7 +95,9 @@ intended for evaluation and local development, not as a production service.
 - **AI concierge** — Groq chat completions grounded in the live menu, branches
   and branch stock. A server-side scope guard returns a local response to
   unrelated questions without sending them to Groq. The API key stays
-  server-side; the browser only calls `/api/v1/assistant/chat`.
+  server-side; the browser only calls `/api/v1/assistant/chat`. Optional bounded
+  delivery, takeaway and dining flows use the configured service rules and
+  clearly identify policies that are still pending.
 - **Operational hygiene** — request IDs, CORS, gzip, DB-backed health check,
   structured OpenAPI docs.
 
@@ -167,6 +169,7 @@ Edit `.env`:
 | `ADMIN_JOB_MAX_HISTORY` | `100` | In-memory job retention |
 | `GROQ_API_KEY` | — | Server-side key for the AI concierge (never sent to the browser) |
 | `GROQ_MODEL` | `openai/gpt-oss-120b` | Groq chat model used by the concierge |
+| `CONCIERGE_FLOWS_ENABLED` | `false` | Enable bounded delivery, takeaway and dining flows |
 
 Keep `.env` local and never commit real credentials. Set `ADMIN_TOKEN` to a
 private value before using admin refresh endpoints; the browser Ops panel sends
@@ -238,6 +241,13 @@ injects `GROQ_API_KEY` server-side and returns only the reply, so the key is
 never present in the HTML, CSS, JS or browser network traffic. To disable the
 concierge, leave `GROQ_API_KEY` empty; the route returns `503` and the rest of
 the UI keeps working.
+
+Set `CONCIERGE_FLOWS_ENABLED=true` to enable channel-specific flows. They use
+the database's service rules: operating hours are listed as 24/7; pre-orders
+are marked supported for delivery and pickup, while lead-time, cut-off and
+hold policies are pending; minimum delivery order is not configured. Delivery
+fees/area, live table availability and reservation submission are not provided
+by the demo, so the concierge must not promise or invent them.
 
 ---
 

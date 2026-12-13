@@ -1,6 +1,5 @@
 from app.schemas.assistant import ChatTurn
 from app.services.concierge_flows import (
-    CANCEL_TEMPLATE,
     CLARIFY_FLOW,
     INVALID_SLOT_2ND,
     NOT_CONFIGURED,
@@ -76,7 +75,54 @@ def test_not_configured():
         context={},
         enabled=True,
     )
-    assert decision.reply == NOT_CONFIGURED
+    assert decision.action == "not_configured"
+    assert "delivery fee" in decision.reply
+    assert "cannot submit" in decision.reply
+    assert decision.reply != NOT_CONFIGURED
+
+
+def test_channel_information_is_distinct_and_uses_project_limits():
+    delivery = apply_turn(
+        "How does delivery work?",
+        [],
+        context={},
+        enabled=True,
+    )
+    takeaway = apply_turn(
+        "How does takeaway work?",
+        [],
+        context={},
+        enabled=True,
+    )
+    dining = apply_turn(
+        "How does dining in work?",
+        [],
+        context={},
+        enabled=True,
+    )
+
+    assert delivery.action == "channel_info"
+    assert "delivery address" in delivery.reply
+    assert "fees" in delivery.reply
+    assert "pre-orders" in delivery.reply
+    assert takeaway.action == "channel_info"
+    assert "pickup time" in takeaway.reply
+    assert "hold policy" in takeaway.reply
+    assert dining.action == "channel_info"
+    assert "seat capacity" in dining.reply
+    assert "live table availability" in dining.reply
+    assert len({delivery.reply, takeaway.reply, dining.reply}) == 3
+
+
+def test_table_availability_question_is_dining_specific():
+    decision = apply_turn(
+        "Can I check table availability?",
+        [],
+        context={},
+        enabled=True,
+    )
+    assert decision.action == "not_configured"
+    assert "live table availability is not tracked" in decision.reply
 
 
 def test_cross_flow_switch_and_cancel():

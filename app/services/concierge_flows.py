@@ -81,7 +81,8 @@ class FlowDecision:
 _ORDER_RE = re.compile(r"\border\b", re.I)
 _DELIVERY_RE = re.compile(r"\b(?:delivery|deliver|deliver to me)\b", re.I)
 _DINING_RE = re.compile(
-    r"\b(?:dine(?:\s+in)?|dining|eat\s+in|table\s+for|book\s+a\s+table|reservation)\b",
+    r"\b(?:dine(?:\s+in)?|dining|eat\s+in|table\s+for|book\s+a\s+table|reservation|"
+    r"table\s+availability|table\s+available)\b",
     re.I,
 )
 _TAKEAWAY_RE = re.compile(r"\b(?:takeaway|take\s+away|pickup|pick\s+up|to\s+go)\b", re.I)
@@ -96,15 +97,23 @@ _FOREIGN_SLOT_RE = {
         re.I,
     ),
     Flow.TAKEAWAY: re.compile(
-        r"\b(?:postcode|delivery\s+address|home\s+address|dine\s+in|dining|reservation|table\s+for)\b",
+        r"\b(?:postcode|delivery\s+address|home\s+address|dine\s+in|dining|"
+        r"reservation|table\s+for)\b",
         re.I,
     ),
 }
 
 _CANCEL_RE = re.compile(r"\b(?:cancel|stop|never\s+mind)\b", re.I)
 _NOT_CONFIGURED_RE = re.compile(
-    r"\b(?:minimum\s+order|min(?:imum)?(?:\s+spend)?|lead\s*time|delivery\s+fee|"
-    r"cut[\s-]*off|zone|tax|table\s+availability|payment)\b",
+    r"\b(?:minimum[\s-]+order|min(?:imum)?(?:\s+spend)?|lead[\s-]*time|"
+    r"delivery[\s-]+(?:fee|charge|cost|area|zone|coverage)|"
+    r"pickup[\s-]+(?:fee|lead[\s-]*time)|"
+    r"cut[\s-]*off|zone|tax|table\s+availability|table\s+available|payment)\b",
+    re.I,
+)
+_FLOW_INFO_RE = re.compile(
+    r"\b(?:how|what|tell\s+me|explain|details?|policy|policies|fee|fees|cost|charge|"
+    r"minimum|lead\s*time|available|availability|book|reserve|reservation)\b",
     re.I,
 )
 _SWITCH_RE = re.compile(r"\bswitch\s+to\s+(delivery|dining|takeaway)\b", re.I)
@@ -134,6 +143,83 @@ def _slot_order(flow: Flow) -> tuple[str, ...]:
     if flow == Flow.DINING:
         return ("branch", "party size", "date", "time", "customer name", "phone")
     return ("branch", "items", "quantity", "pickup time", "customer name", "phone")
+
+
+def channel_details(flow: Flow) -> str:
+    if flow == Flow.DELIVERY:
+        return (
+            "Delivery flow collects branch, menu items, quantity, customer name, "
+            "phone and delivery address. Existing service rules mark pre-orders as "
+            "supported, but delivery fees, delivery area, minimum order, lead time "
+            "and cut-off are not configured. This demo cannot submit orders."
+        )
+    if flow == Flow.TAKEAWAY:
+        return (
+            "Takeaway flow collects branch, menu items, quantity, pickup time, "
+            "customer name and phone. Existing service rules mark pre-orders for "
+            "pickup as supported, but pickup lead time, cut-off and hold policy "
+            "are pending. This demo cannot submit orders."
+        )
+    return (
+        "Dining flow collects branch, party size, date, time, customer name and "
+        "phone. Branch hours and seat capacity are listed in restaurant data, but "
+        "live table availability is not tracked and this demo cannot submit "
+        "reservations."
+    )
+
+
+def _channel_policy_reply(message: str, flow: Flow) -> str:
+    normalized = _normalize(message)
+    if flow == Flow.DELIVERY:
+        if re.search(
+            r"\b(?:fee|fees|charge|cost|minimum|min(?:imum)?[\s-]+order|"
+            r"area|zone|coverage)\b",
+            normalized,
+        ):
+            return (
+                "The delivery fee, delivery area, and minimum delivery order are "
+                "not configured in the project data. I can collect delivery details, "
+                "but this demo cannot submit the order."
+            )
+        if re.search(
+            r"\b(?:lead\s*time|when|how\s+long|cut[\s-]*off|pre[\s-]?order)\b",
+            normalized,
+        ):
+            return (
+                "Pre-orders are marked as supported for delivery, but the lead time "
+                "and cut-off policy are pending configuration. This demo can collect "
+                "details but cannot submit an order."
+            )
+    elif flow == Flow.TAKEAWAY:
+        if re.search(r"\b(?:fee|fees|charge|cost|price)\b", normalized):
+            return (
+                "The project data does not specify a takeaway fee. Pickup lead time, "
+                "cut-off, and hold policy are also pending. This demo can collect "
+                "pickup details but cannot submit an order."
+            )
+        if re.search(
+            r"\b(?:lead\s*time|when|how\s+long|cut[\s-]*off|pre[\s-]?order|"
+            r"pickup\s*time)\b",
+            normalized,
+        ):
+            return (
+                "Pre-orders for pickup are marked as supported, but pickup lead time, "
+                "cut-off, and hold policy are pending configuration. This demo can "
+                "collect details but cannot submit an order."
+            )
+    else:
+        if re.search(r"\b(?:fee|fees|charge|cost|payment|tax)\b", normalized):
+            return (
+                "The project data does not specify dining-in fees or payment policy. "
+                "I can collect your dining preferences, but this demo cannot submit "
+                "a reservation."
+            )
+        return (
+            "Branch hours and seat capacity are listed in the restaurant data, but "
+            "live table availability is not tracked. This demo can collect your "
+            "preferred date and time but cannot submit a reservation."
+        )
+    return channel_details(flow)
 
 
 def classify_flow(message: str, state: FlowState | None = None) -> Flow | None:
@@ -180,7 +266,10 @@ def derive_state(history: Any) -> FlowState:
             if match:
                 slots[slot] = match.group(1).strip()
         elif slot == "customer name":
-            match = re.search(r"\b(?:name|customer name)\b\s*(?:is|=|:)\s*([a-z][a-z '-]{1,39})", text)
+            match = re.search(
+                r"\b(?:name|customer name)\b\s*(?:is|=|:)\s*([a-z][a-z '-]{1,39})",
+                text,
+            )
             if match:
                 slots[slot] = match.group(1).strip()
 
@@ -307,7 +396,10 @@ def validate_slots(flow: Flow, slots: dict[str, str], *, context: Any) -> SlotRe
                 if isinstance(branch, dict):
                     branch_id = str(branch.get("branch_id", "")).casefold()
                     branch_name = str(branch.get("branch_name", "")).casefold()
-                    if selected_branch and selected_branch.casefold() not in {branch_id, branch_name}:
+                    if selected_branch and selected_branch.casefold() not in {
+                        branch_id,
+                        branch_name,
+                    }:
                         continue
                     if branch.get("hours"):
                         branch_hours.append(str(branch["hours"]))
@@ -322,7 +414,12 @@ def validate_slots(flow: Flow, slots: dict[str, str], *, context: Any) -> SlotRe
             for hours in branch_hours:
                 if "24/7" in hours:
                     continue
-                match = re.search(r"(\d{1,2}(?::\d{2})?)\s*(am|pm)?\s*(?:-|to)\s*(\d{1,2}(?::\d{2})?)\s*(am|pm)?", hours, re.I)
+                match = re.search(
+                    r"(\d{1,2}(?::\d{2})?)\s*(am|pm)?\s*(?:-|to)\s*"
+                    r"(\d{1,2}(?::\d{2})?)\s*(am|pm)?",
+                    hours,
+                    re.I,
+                )
                 if not match:
                     continue
                 start_text = f"{match.group(1)} {match.group(2) or ''}".strip()
@@ -385,7 +482,11 @@ def _extract_slot(slot: str, message: str, context: Any) -> str | None:
         match = re.search(r"\b(?:quantity\s*(?:is|=|:)?\s*)?(\d+)\b", text, re.I)
         return match.group(1) if match else None
     if slot == "party size":
-        match = re.search(r"\b(?:party\s*(?:of)?\s*)?(\d{1,2})\s*(?:people|guests|persons)?\b", text, re.I)
+        match = re.search(
+            r"\b(?:party\s*(?:of)?\s*)?(\d{1,2})\s*(?:people|guests|persons)?\b",
+            text,
+            re.I,
+        )
         if match:
             return match.group(1)
         words = {
@@ -407,7 +508,12 @@ def _extract_slot(slot: str, message: str, context: Any) -> str | None:
         match = re.search(r"(?:\+?92|0?\d)[\d\s-]{8,}", text)
         return match.group(0).strip() if match else None
     if slot == "customer name":
-        match = re.search(r"(?:my\s+name\s+is|i(?:'| a)m|name\s*(?:is|=|:)?)\s+([a-z][a-z '-]{1,39})", text, re.I)
+        match = re.search(
+            r"(?:my\s+name\s+is|i(?:'| a)m|name\s*(?:is|=|:)?)\s+"
+            r"([a-z][a-z '-]{1,39})",
+            text,
+            re.I,
+        )
         if match:
             return match.group(1).strip().rstrip(".")
         if re.search(r"\b(?:name|customer)\b", text, re.I):
@@ -418,7 +524,11 @@ def _extract_slot(slot: str, message: str, context: Any) -> str | None:
         match = re.search(r"(?:address\s*(?:is|=|:)?|deliver\s+to)\s*(.+)", text, re.I)
         return match.group(1).strip() if match else (text if len(text) >= 8 else None)
     if slot == "date":
-        match = re.search(r"\b(?:\d{4}-\d{1,2}-\d{1,2}|(?:today|tomorrow)|[a-z]+ \d{1,2})\b", text, re.I)
+        match = re.search(
+            r"\b(?:\d{4}-\d{1,2}-\d{1,2}|(?:today|tomorrow)|[a-z]+ \d{1,2})\b",
+            text,
+            re.I,
+        )
         return match.group(0).strip() if match else None
     if slot == "time" or slot == "pickup time":
         match = re.search(r"\b(?:\d{1,2}:\d{2}(?:\s*[ap]m)?|\d{1,2}\s*[ap]m)\b", text, re.I)
@@ -447,7 +557,10 @@ def enforce_boundary(
 
     yes_match = _YES_SWITCH_RE.search(message)
     switch_match = _SWITCH_RE.search(message)
-    if yes_match or (switch_match and switch_match.group(1).casefold() in {"delivery", "dining", "takeaway"}):
+    if yes_match or (
+        switch_match
+        and switch_match.group(1).casefold() in {"delivery", "dining", "takeaway"}
+    ):
         target_text = (yes_match or switch_match).group(1).casefold()
         target = Flow(target_text)
         current = (state or decision.state).flow
@@ -533,8 +646,23 @@ def apply_turn(
         )
         return enforce_boundary(message, result, state=state)
 
+    state = derive_state(history)
+    policy_flow = state.flow or classify_flow(message, state)
     if _NOT_CONFIGURED_RE.search(normalized):
-        return FlowDecision(action="not_configured", reply=NOT_CONFIGURED, state=derive_state(history))
+        if policy_flow:
+            return FlowDecision(
+                action="not_configured",
+                reply=_channel_policy_reply(message, policy_flow),
+                state=state,
+            )
+        return FlowDecision(action="not_configured", reply=NOT_CONFIGURED, state=state)
+
+    if policy_flow and _FLOW_INFO_RE.search(normalized):
+        return FlowDecision(
+            action="channel_info",
+            reply=channel_details(policy_flow),
+            state=state,
+        )
 
     yes_switch_match = _YES_SWITCH_RE.search(message)
     switch_match = _SWITCH_RE.search(message)
@@ -562,7 +690,6 @@ def apply_turn(
             ),
         )
 
-    state = derive_state(history)
     if state.stage == Stage.CANCELLED:
         state = FlowState()
 
@@ -666,6 +793,7 @@ def flow_prompt(state: FlowState) -> str:
     slots = ", ".join(_slot_order(state.flow))
     return (
         f"FLOW MODE — {title}:\n"
+        f"Verified channel guidance: {channel_details(state.flow)}\n"
         f"The guest is in the {title} flow. Collect ONLY these details, in this "
         f"order: {slots}.\n"
         "Ask for exactly ONE missing detail per reply. Never ask for a detail "
