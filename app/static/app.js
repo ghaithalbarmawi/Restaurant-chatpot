@@ -1,745 +1,1408 @@
-/* ============================================================
-   Ember & Spice — frontend behaviour
-   No frameworks, no bundler. Talks to the FastAPI service.
-   ============================================================ */
 (() => {
-  "use strict";
+  const EMOJI = [
+    [/biryani|pulao|rice/i, "🍛"],
+    [/karahi|curry|handi|qorma|nihari/i, "🥘"],
+    [/bbq|tikka|kebab|boti|platter/i, "🍢"],
+    [/burger|zinger/i, "🍔"],
+    [/pizza/i, "🍕"],
+    [/pasta/i, "🍝"],
+    [/shake|lassi|drink|chai|tea|coffee/i, "🥤"],
+    [/naan|roti|paratha/i, "🫓"],
+  ];
 
-  const API = "/api/v1";
-  const $ = (sel, root = document) => root.querySelector(sel);
-  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+  const DELIVERY_AREAS = {
+    "PECHS": 100,
+    "Shahrah-e-Faisal": 100,
+    "Tariq Road": 100,
+    "Bahadurabad": 100,
+    "Clifton": 150,
+    "DHA Phase 1-2": 150,
+    "Saddar": 120,
+  };
+  const FREE_DELIVERY_THRESHOLD = 2500;
 
   const state = {
-    categories: [],
-    items: [],
-    branches: [],
-    activeCategory: "all",
-    branchId: null,
-    dishId: null,
+    menu: [],
+    category: "All",
     history: [],
-    busy: false,
-  };
-
-  /* ---------------- helpers ---------------- */
-
-  const esc = (value) =>
-    String(value ?? "").replace(/[&<>"']/g, (ch) => ({
-      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-    })[ch]);
-
-  const money = (n) => {
-    const v = Number(n);
-    if (!Number.isFinite(v)) return "—";
-    return v.toLocaleString("en-PK", { maximumFractionDigits: 0 });
-  };
-
-  const slug = (s) => String(s || "").trim().toLowerCase();
-
-  let toastTimer = null;
-  function toast(message) {
-    const el = $("#toast");
-    if (!el) return;
-    el.textContent = message;
-    el.classList.add("show");
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove("show"), 4200);
-  }
-
-  async function api(path, options = {}) {
-    const { headers, ...rest } = options;
-    const res = await fetch(`${API}${path}`, {
-      ...rest,
-      headers: { Accept: "application/json", ...(headers || {}) },
-    });
-    if (!res.ok) {
-      let detail = `Request failed (${res.status})`;
+    cart: [],
+    flow: null, // "delivery" | "dining" | "takeaway"
+    flowStep: null,
+    flowData: {},
+    orders: [],
+    profile: (() => {
       try {
-        const body = await res.json();
-        if (body && body.detail) {
-          detail = typeof body.detail === "string"
-            ? body.detail
-            : JSON.stringify(body.detail);
-        }
-      } catch { /* non-JSON error body */ }
-      const err = new Error(detail);
-      err.status = res.status;
-      throw err;
-    }
-    if (res.status === 204) return null;
-    return res.json();
+        const saved = JSON.parse(localStorage.getItem("ut_profile") || "null");
+        return saved?.customer_id && saved?.name ? saved : null;
+      } catch {
+        return null;
+      }
+    })(),
+    authenticated: false,
+    ownerSignedIn: false,
+    ownerPassword: "",
+    customers: [],
+    ownerOrders: [],
+    sending: false,
+    ordering: false,
+  };
+
+  const $ = (sel) => document.querySelector(sel);
+  const menuList = $("#menuList");
+  const chipsEl = $("#categoryChips");
+  const chatWidget = $("#chatWidget");
+  const chatLauncher = $("#chatLauncher");
+  const chatClose = $("#chatClose");
+  const chatMessages = $("#chatMessages");
+  const chatForm = $("#chatForm");
+  const chatInput = $("#chatInput");
+  const chatSend = $("#chatSend");
+  const dashboardPage = $("#dashboardPage");
+  const dashboardNotice = $("#dashboardNotice");
+  const dashboardWelcome = $("#dashboardWelcome");
+  const homePage = $("#top");
+  const homeFooter = $("footer");
+  const orderCountBadge = $("#orderCountBadge");
+  const chatProfile = $("#chatProfile");
+  const chatQuick = $("#chatQuick");
+  const chatCartBadge = $("#chatCartBadge");
+  const ownerPage = $("#ownerPage");
+  let botReplyQueue = Promise.resolve();
+
+  function emojiFor(text) {
+    for (const [re, icon] of EMOJI) if (re.test(text)) return icon;
+    return "🍽️";
   }
 
-  function countUp(el, target) {
-    if (!el) return;
-    const end = Number(target);
-    if (!Number.isFinite(end)) { el.textContent = "—"; return; }
-    const start = performance.now();
-    const dur = 900;
-    const from = 0;
-    const final = end.toLocaleString("en-PK");
-    function frame(now) {
-      const p = Math.min(1, (now - start) / dur);
-      const eased = 1 - Math.pow(1 - p, 3);
-      el.textContent = Math.round(from + (end - from) * eased).toLocaleString("en-PK");
-      if (p < 1) requestAnimationFrame(frame);
-    }
-    if (document.hidden) { el.textContent = final; return; }
-    requestAnimationFrame(frame);
-    setTimeout(() => {
-      if (el.textContent === "—") el.textContent = final;
-    }, 1200);
+  function money(n) {
+    return "Rs " + Number(n || 0).toLocaleString("en-US");
   }
 
-  /* ---------------- ambience: clock, glow, reveal ---------------- */
+  async function requestJSON(url, options = {}) {
+    const response = await fetch(url, {
+      ...options,
+      headers: {
+        ...(options.body ? { "Content-Type": "application/json" } : {}),
+        ...(options.headers || {}),
+      },
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(data.detail || `Request failed (${response.status})`);
+      error.status = response.status;
+      throw error;
+    }
+    return data;
+  }
 
-  function startClock() {
-    const el = $("#clock");
-    if (!el) return;
-    const tick = () => {
-      const now = new Date();
-      el.textContent = now.toLocaleTimeString("en-GB", {
-        hour: "2-digit", minute: "2-digit",
-      });
-      el.setAttribute("datetime", now.toISOString());
+  function normalizeOrder(order) {
+    const typeLabels = {
+      delivery: "Delivery",
+      dining: "Dine-In Table",
+      takeaway: "Takeaway",
     };
-    tick();
-    setInterval(tick, 15000);
+    return {
+      ...order,
+      id: order.order_id,
+      type: order.order_type,
+      typeLabel: typeLabels[order.order_type] || order.order_type,
+    };
   }
 
-  function startGlow() {
-    const glow = $("#emberGlow");
-    if (!glow || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    let raf = null;
-    let tx = -300, ty = -300;
-    window.addEventListener("pointermove", (e) => {
-      tx = e.clientX;
-      ty = e.clientY;
-      if (raf) return;
-      raf = requestAnimationFrame(() => {
-        glow.style.transform = `translate(${tx}px, ${ty}px)`;
-        raf = null;
+  async function loadCustomerOrders() {
+    if (!state.profile) return;
+    const query = new URLSearchParams({ name: state.profile.name });
+    const rows = await requestJSON(
+      `/api/v1/customers/${encodeURIComponent(state.profile.customer_id)}/orders?${query}`
+    );
+    state.orders = rows.map(normalizeOrder);
+    saveOrders();
+    renderDashboard();
+  }
+
+  async function restoreCustomerSession() {
+    if (!state.profile) return;
+    let profile;
+    try {
+      profile = await requestJSON("/api/v1/customers/login", {
+        method: "POST",
+        body: JSON.stringify(state.profile),
       });
-    }, { passive: true });
-  }
-
-  function startReveal() {
-    const nodes = $$(".reveal");
-    if (!("IntersectionObserver" in window)) {
-      nodes.forEach((n) => n.classList.add("in"));
+    } catch (error) {
+      console.error("Unable to restore customer session:", error);
+      if (error.status === 401) {
+        state.profile = null;
+        localStorage.removeItem("ut_profile");
+      }
+      updateAuthControls();
+      updateOrderBadge();
       return;
     }
-    const io = new IntersectionObserver((entries) => {
-      entries.forEach((entry) => {
-        if (entry.isIntersecting) {
-          entry.target.classList.add("in");
-          io.unobserve(entry.target);
-        }
-      });
-    }, { threshold: 0.12, rootMargin: "0px 0px -40px 0px" });
-    nodes.forEach((n) => io.observe(n));
+
+    if (state.ownerSignedIn) return;
+    state.profile = profile;
+    state.authenticated = true;
+    localStorage.setItem("ut_profile", JSON.stringify(state.profile));
+    updateAuthControls();
+    try {
+      await loadCustomerOrders();
+    } catch (error) {
+      console.error("Unable to load customer orders:", error);
+    }
+    updateOrderBadge();
   }
 
-  /* ---------------- menu ---------------- */
+  function cartSubtotal() {
+    return state.cart.reduce((sum, item) => sum + item.price * item.qty, 0);
+  }
 
-  function renderChips() {
-    const wrap = $("#categoryChips");
-    if (!wrap) return;
-    const counts = new Map();
-    state.items.forEach((item) => {
-      counts.set(item.category, (counts.get(item.category) || 0) + 1);
+  function saveOrders() {
+    updateOrderBadge();
+  }
+
+  function updateOrderBadge() {
+    if (state.orders.length > 0) {
+      orderCountBadge.textContent = state.orders.length;
+      orderCountBadge.hidden = false;
+    } else {
+      orderCountBadge.hidden = true;
+    }
+  }
+
+  function updateCartBadge() {
+    const count = state.cart.reduce((s, i) => s + i.qty, 0);
+    if (count > 0) {
+      chatCartBadge.textContent = count;
+      chatCartBadge.hidden = false;
+    } else {
+      chatCartBadge.hidden = true;
+    }
+  }
+
+  function showProfileForm(show) {
+    chatProfile.hidden = !show;
+    chatMessages.hidden = show;
+    chatQuick.hidden = show;
+    chatForm.hidden = show;
+    $("#profileError").hidden = true;
+    if (show && state.profile) {
+      $("#profId").value = state.profile.customer_id || "";
+      $("#profName").value = state.profile.name || "";
+      $("#profMobile").value = state.profile.mobile_number || "";
+      $("#profAddress").value = state.profile.address || "";
+    }
+  }
+
+  function updateAuthControls() {
+    const customerLabel = state.authenticated ? "Sign out" : "Customer sign in";
+    $("#customerAuthToggle").textContent = customerLabel;
+    $("#chatEditProfile").textContent = customerLabel;
+    $("#chatEditProfile").title = customerLabel;
+    $("#ownerAuthToggle").textContent = state.ownerSignedIn ? "Owner sign out" : "Owner login";
+    $("#dashboardButtonLabel").textContent = state.ownerSignedIn ? "Manage Customers" : "Customer Orders";
+    document.querySelectorAll("[data-order-prompt]").forEach((button) => {
+      button.hidden = !state.authenticated;
     });
-
-    const chips = [{
-      name: "all",
-      label: "Everything",
-      count: state.items.length,
-    }].concat(
-      state.categories
-        .filter((c) => counts.has(c.category_name))
-        .map((c) => ({
-          name: c.category_name,
-          label: c.category_name,
-          count: counts.get(c.category_name),
-        }))
-    );
-
-    wrap.innerHTML = chips.map((chip) => `
-      <button class="chip" type="button" data-category="${esc(chip.name)}"
-        aria-pressed="${chip.name === state.activeCategory}">
-        ${esc(chip.label)}<sup>${chip.count}</sup>
-      </button>
-    `).join("");
-
-    wrap.onclick = (e) => {
-      const btn = e.target.closest(".chip");
-      if (!btn) return;
-      state.activeCategory = btn.dataset.category;
-      $$(".chip", wrap).forEach((c) =>
-        c.setAttribute("aria-pressed", String(c.dataset.category === state.activeCategory))
-      );
-      renderMenu();
-    };
+    if (state.menu.length) renderMenu();
   }
 
-  function visibleItems() {
-    if (state.activeCategory === "all") return state.items;
-    return state.items.filter((i) => i.category === state.activeCategory);
+  function promptSignIn(message = "Please sign in or create an account to order.") {
+    openChat();
+    showProfileForm(true);
+    const profileError = $("#profileError");
+    profileError.textContent = message;
+    profileError.hidden = false;
+  }
+
+  function signOut(message = "You are signed out. You can still browse the menu, prices, branches, and ask restaurant questions.") {
+    state.authenticated = false;
+    state.profile = null;
+    state.orders = [];
+    state.cart = [];
+    state.history = [];
+    state.flow = null;
+    state.flowStep = null;
+    state.flowData = {};
+    localStorage.removeItem("ut_profile");
+    $("#profId").value = "";
+    $("#profName").value = "";
+    $("#profMobile").value = "";
+    $("#profAddress").value = "";
+    updateOrderBadge();
+    updateCartBadge();
+    updateAuthControls();
+    if (!dashboardPage.hidden) returnHome();
+    chatMessages.innerHTML = "";
+    showProfileForm(false);
+    botReply(message);
+  }
+
+  function toggleCustomerAuth() {
+    if (state.authenticated) {
+      signOut();
+      return;
+    }
+    if (state.ownerSignedIn) signOutOwner();
+    openChat();
+    showProfileForm(true);
+  }
+
+  function signOutOwner() {
+    state.ownerSignedIn = false;
+    state.ownerPassword = "";
+    state.customers = [];
+    state.ownerOrders = [];
+    $("#ownerCustomerTableBody").replaceChildren();
+    if (!ownerPage.hidden) returnHome();
+    updateAuthControls();
+  }
+
+  async function toggleOwnerAuth() {
+    if (state.ownerSignedIn) {
+      signOutOwner();
+      return;
+    }
+    $("#ownerPasswordInput").value = "";
+    $("#ownerLoginError").hidden = true;
+    $("#ownerLoginPanel").hidden = false;
+    $("#ownerPasswordInput").focus();
+  }
+
+  function isGuestOrderRequest(message) {
+    return /\b(?:i\s+(?:want|would like|need)\s+to\s+(?:order|place an order|get delivery|get takeaway|book|reserve)|place\s+(?:an?\s+)?order|checkout|book\s+(?:a\s+)?table|reserve\s+(?:a\s+)?table|dine[\s-]?in\s+(?:please|now|for)|(?:delivery|takeaway)\s+order|track\s+(?:my\s+)?order)\b/i.test(message);
+  }
+
+  function openChat(prefill) {
+    chatWidget.hidden = false;
+    chatLauncher.hidden = true;
+    showProfileForm(false);
+    if (!chatMessages.children.length) {
+      if (state.authenticated) {
+        botReply(
+          `Hello, ${state.profile.name}! Welcome to Ember & Spice. I can help you browse the menu, place a delivery or takeaway order, book a dine-in table, or track your orders.`,
+          {
+            pills: [
+              { label: "Show Menu", action: () => showCategories() },
+              { label: "Delivery", action: () => startFlow("delivery") },
+              { label: "Book a Table", action: () => startFlow("dining") },
+              { label: "Takeaway", action: () => startFlow("takeaway") },
+            ],
+          }
+        );
+      } else {
+        botReply(
+          "Welcome to Ember & Spice! Browse the menu and prices, ask about our branches or restaurant, and sign in whenever you are ready to order.",
+          {
+            pills: [
+              { label: "Show Menu", action: () => showCategories() },
+              { label: "Branches & Hours", action: () => handleUserInput("Where are your branches and what are your hours?") },
+              { label: "Sign in / Create account", action: () => showProfileForm(true) },
+            ],
+          }
+        );
+      }
+    }
+    if (prefill) handleUserInput(prefill);
+    else chatInput.focus();
+  }
+
+  function closeChat() {
+    chatWidget.hidden = true;
+    chatLauncher.hidden = false;
+  }
+
+  function showTyping() {
+    if ($("#typingIndicator")) return;
+    const row = document.createElement("div");
+    row.className = "msg assistant";
+    row.id = "typingIndicator";
+    const img = document.createElement("img");
+    img.src = "chatbot-logo.svg";
+    img.alt = "";
+    img.className = "msg-avatar";
+    const bubble = document.createElement("div");
+    bubble.className = "msg-bubble";
+    bubble.innerHTML = '<span class="typing-dots"><i></i><i></i><i></i></span>';
+    row.append(img, bubble);
+    chatMessages.appendChild(row);
+    chatMessages.scrollTop = chatMessages.scrollHeight;
+  }
+
+  function hideTyping() {
+    const el = $("#typingIndicator");
+    if (el) el.remove();
+  }
+
+  function addUserBubble(text) {
+    const row = document.createElement("div");
+    row.className = "msg user";
+    const bubble = document.createElement("div");
+    bubble.className = "msg-bubble";
+    bubble.textContent = text;
+    row.appendChild(bubble);
+    chatMessages.appendChild(row);
+    chatMessages.scrollTop = chatMessages.scrollHeight;
+  }
+
+  function botReply(text, opts = {}) {
+    const showThinking = opts.thinkingAlreadyVisible !== true;
+    const renderOptions = { ...opts };
+    delete renderOptions.thinkingAlreadyVisible;
+    botReplyQueue = botReplyQueue.then(async () => {
+      if (showThinking) {
+        showTyping();
+        await new Promise((resolve) => window.setTimeout(resolve, 320));
+      }
+      hideTyping();
+      renderBotReply(text, renderOptions);
+    });
+    return botReplyQueue;
+  }
+
+  function renderBotReply(text, opts = {}) {
+    const row = document.createElement("div");
+    row.className = "msg assistant";
+    const img = document.createElement("img");
+    img.src = "chatbot-logo.svg";
+    img.alt = "";
+    img.className = "msg-avatar";
+
+    const bubble = document.createElement("div");
+    bubble.className = "msg-bubble";
+    bubble.textContent = text;
+
+    if (opts.dishes && opts.dishes.length) {
+      const list = document.createElement("div");
+      list.className = "chat-dish-list";
+      for (const d of opts.dishes) {
+        const card = document.createElement("div");
+        card.className = "chat-dish";
+        card.innerHTML = `<span class="dish-cat">${d.category || "Dish"}</span><strong>${d.name}</strong><span class="dish-price">${money(d.price_pkr ?? d.price)}</span>`;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.textContent = "+ Add";
+        btn.addEventListener("click", () => addToCart(d));
+        card.appendChild(btn);
+        list.appendChild(card);
+      }
+      bubble.appendChild(list);
+    }
+
+    if (opts.orderCard) {
+      const o = opts.orderCard;
+      const card = document.createElement("div");
+      card.className = "order-card";
+      card.innerHTML = `
+        <div class="order-card-head"><span>${o.id}</span><span>${o.status}</span></div>
+        <div class="order-card-row"><span>Type</span><strong>${o.typeLabel}</strong></div>
+        ${o.total ? `<div class="order-card-row"><span>Total</span><strong>${money(o.total)}</strong></div>` : ""}
+        <div class="order-card-row"><span>Est. Time</span><strong>${o.eta}</strong></div>
+        <div class="order-card-row"><span>Payment</span><strong>${o.payment || "At Restaurant"}</strong></div>
+      `;
+      const trackBtn = document.createElement("button");
+      trackBtn.type = "button";
+      trackBtn.className = "order-card-track";
+      trackBtn.textContent = "Track Order";
+      trackBtn.addEventListener("click", () => {
+        addUserBubble("Where is my order?");
+        trackLatestOrder(o.id);
+      });
+      card.appendChild(trackBtn);
+      bubble.appendChild(card);
+    }
+
+    if (opts.pills && opts.pills.length) {
+      const pills = document.createElement("div");
+      pills.className = "chat-pills";
+      for (const p of opts.pills) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "chat-pill";
+        b.textContent = p.label;
+        b.addEventListener("click", () => {
+          addUserBubble(p.label);
+          p.action();
+        });
+        pills.appendChild(b);
+      }
+      bubble.appendChild(pills);
+    }
+
+    row.append(img, bubble);
+    chatMessages.appendChild(row);
+    chatMessages.scrollTop = chatMessages.scrollHeight;
+  }
+
+  function showCategories() {
+    const cats = [...new Set(state.menu.map((d) => d.category || "Other"))];
+    if (!cats.length) {
+      botReply("Menu is still loading. Please try again in a moment.");
+      return;
+    }
+    botReply("Here are our menu categories. Which one would you like to explore?", {
+      pills: cats.map((c) => ({ label: c, action: () => showCategoryDishes(c) })),
+    });
+  }
+
+  function showCategoryDishes(cat) {
+    const dishes = state.menu.filter((d) => (d.category || "Other") === cat).slice(0, 6);
+    botReply(`Here are our ${cat} dishes. Tap "+ Add" to add any item to your order:`, {
+      dishes,
+      pills: [
+        { label: "All Categories", action: () => showCategories() },
+        ...(state.cart.length ? [{ label: "Checkout / Order Now", action: () => startCheckout() }] : []),
+      ],
+    });
+  }
+
+  function addToCart(d) {
+    if (!state.authenticated) {
+      promptSignIn("Sign in or create an account to add items to your order.");
+      return;
+    }
+    const price = Number(d.price_pkr ?? d.price ?? 0);
+    const existing = state.cart.find((i) => i.name === d.name);
+    if (existing) existing.qty += 1;
+    else state.cart.push({ name: d.name, price, qty: 1 });
+    updateCartBadge();
+
+    addUserBubble(`Add 1x ${d.name}`);
+    botReply(
+      `Added 1x ${d.name} (${money(price)}) to your order.\nCurrent Subtotal: ${money(cartSubtotal())}.\n\nWould you like to add anything else or proceed to order?`,
+      {
+        pills: [
+          { label: "Checkout / Place Order", action: () => startCheckout() },
+          { label: "Add More Items", action: () => showCategories() },
+        ],
+      }
+    );
+  }
+
+  function startCheckout() {
+    if (!state.authenticated) {
+      promptSignIn();
+      return;
+    }
+    if (!state.cart.length) {
+      botReply("Your cart is empty. Let's pick some dishes first!", {
+        pills: [{ label: "Show Menu", action: () => showCategories() }],
+      });
+      return;
+    }
+    botReply("How would you like to receive your order?", {
+      pills: [
+        { label: "Delivery", action: () => startFlow("delivery") },
+        { label: "Takeaway", action: () => startFlow("takeaway") },
+        { label: "Dine-In (Book Table)", action: () => startFlow("dining") },
+      ],
+    });
+  }
+
+  function startFlow(flow) {
+    if (!state.authenticated) {
+      promptSignIn("Sign in or create an account to order or book a table.");
+      return;
+    }
+    state.flow = flow;
+    state.flowData = {};
+    if (flow === "delivery") {
+      if (!state.cart.length) {
+        botReply("Please add at least one dish to your cart for delivery.", {
+          pills: [{ label: "Show Menu", action: () => showCategories() }],
+        });
+        state.flow = null;
+        return;
+      }
+      state.flowStep = "area";
+      botReply("Please select your delivery area:", {
+        pills: Object.keys(DELIVERY_AREAS).map((area) => ({
+          label: `${area} (Rs ${DELIVERY_AREAS[area]})`,
+          action: () => selectDeliveryArea(area),
+        })),
+      });
+    } else if (flow === "dining") {
+      state.flowStep = "branch";
+      botReply("Which branch would you like to book a table at?", {
+        pills: [
+          { label: "PECHS", action: () => selectDiningBranch("PECHS") },
+          { label: "Gulshan-e-Iqbal", action: () => selectDiningBranch("Gulshan-e-Iqbal") },
+        ],
+      });
+    } else if (flow === "takeaway") {
+      if (!state.cart.length) {
+        botReply("Please add at least one dish to your cart for takeaway.", {
+          pills: [{ label: "Show Menu", action: () => showCategories() }],
+        });
+        state.flow = null;
+        return;
+      }
+      state.flowStep = "branch";
+      botReply("Which branch will you pick up your takeaway from?", {
+        pills: [
+          { label: "PECHS", action: () => selectTakeawayBranch("PECHS") },
+          { label: "Gulshan-e-Iqbal", action: () => selectTakeawayBranch("Gulshan-e-Iqbal") },
+        ],
+      });
+    }
+  }
+
+  function selectDeliveryArea(area) {
+    const fee = cartSubtotal() >= FREE_DELIVERY_THRESHOLD ? 0 : DELIVERY_AREAS[area] || 100;
+    state.flowData.area = area;
+    state.flowData.fee = fee;
+    state.flowStep = "address";
+    botReply(
+      `Delivery fee for ${area} is ${fee === 0 ? "FREE (order >= Rs 2,500)" : money(fee)}.\nPlease enter your full delivery address:`
+    );
+  }
+
+  function selectDiningBranch(branch) {
+    state.flowData.branch = branch;
+    state.flowStep = "party";
+    botReply(`Got it, ${branch} branch. How many guests will be dining? (e.g., 4)`);
+  }
+
+  function isValidReservationDate(value) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+    if (!match) return false;
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return (
+      date.getUTCFullYear() === year &&
+      date.getUTCMonth() === month - 1 &&
+      date.getUTCDate() === day &&
+      value >= localDateKey(new Date())
+    );
+  }
+
+  function selectTakeawayBranch(branch) {
+    state.flowData.branch = branch;
+    state.flowStep = "name";
+    botReply(`Pickup from ${branch} branch. Please enter your name:`);
+  }
+
+  async function confirmOrder() {
+    if (state.ordering) return;
+    if (!state.authenticated || !state.profile) {
+      botReply("Please sign in before placing an order.");
+      return;
+    }
+    const subtotal = cartSubtotal();
+    const fee = state.flowData.fee || 0;
+    const total = state.flow === "dining" ? 0 : subtotal + fee;
+    const payload = {
+      customer_id: state.profile.customer_id,
+      customer_name: state.profile.name,
+      order_type: state.flow,
+      items: [...state.cart],
+      subtotal,
+      fee,
+      total,
+      details: { ...state.flowData },
+      eta: state.flow === "dining" ? "Held for 15 mins" : state.flow === "takeaway" ? "15-20 mins" : "35-45 mins",
+      payment: state.flow === "delivery" ? "Cash on delivery" : "Pay at counter",
+    };
+
+    state.ordering = true;
+    showTyping();
+    try {
+      const saved = await requestJSON("/api/v1/orders", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      hideTyping();
+      const order = normalizeOrder(saved);
+      state.orders.unshift(order);
+      saveOrders();
+      state.cart = [];
+      updateCartBadge();
+      state.flow = null;
+      state.flowStep = null;
+      state.flowData = {};
+
+      await botReply(`Thank you! Your ${order.typeLabel.toLowerCase()} is confirmed.`, {
+        orderCard: order,
+        thinkingAlreadyVisible: true,
+        pills: [
+          { label: "Track My Order", action: () => trackLatestOrder(order.id) },
+          { label: "Open Customer Orders", action: () => openCustomerOrders() },
+          { label: "Show Menu", action: () => showCategories() },
+        ],
+      });
+    } catch (error) {
+      hideTyping();
+      console.error("Unable to save customer order:", error);
+      await botReply(`I couldn't save that order: ${error.message}`, {
+        pills: [{ label: "Try Again", action: () => confirmOrder() }],
+      });
+    } finally {
+      state.ordering = false;
+    }
+  }
+
+  function trackLatestOrder(orderId) {
+    if (!state.authenticated) {
+      promptSignIn("Sign in to view and track your orders.");
+      return;
+    }
+    const order = orderId
+      ? state.orders.find((o) => o.id === orderId)
+      : state.orders[0];
+    if (!order) {
+      botReply("You don't have any active orders yet. Would you like to order?", {
+        pills: [{ label: "Show Menu", action: () => showCategories() }],
+      });
+      return;
+    }
+    botReply(
+      `Order ${order.id} (${order.typeLabel})\n- Status: ${order.status}\n- Estimated Time: ${order.eta}${
+        order.total ? `\n- Total: ${money(order.total)}` : ""
+      }`,
+      {
+        pills: [{ label: "View All Customer Orders", action: () => openCustomerOrders() }],
+      }
+    );
+  }
+
+  async function handleUserInput(text) {
+    const msg = (text || "").trim();
+    if (!msg || state.sending) return;
+
+    addUserBubble(msg);
+    chatInput.value = "";
+    const lower = msg.toLowerCase();
+
+    if (!state.authenticated && isGuestOrderRequest(msg)) {
+      promptSignIn("Ordering and table bookings are available after you sign in.");
+      return;
+    }
+
+    // Handle active 3-flow steps locally for instant, structured UX
+    if (state.flow === "delivery") {
+      if (state.flowStep === "address") {
+        state.flowData.address = msg;
+        state.flowStep = "name";
+        botReply("Thanks! What is your name?");
+        return;
+      }
+      if (state.flowStep === "name") {
+        state.flowData.name = msg;
+        state.flowStep = "phone";
+        botReply("And your phone number (e.g., 03001234567)?");
+        return;
+      }
+      if (state.flowStep === "phone") {
+        state.flowData.phone = msg;
+        state.flowStep = "confirm";
+        const sub = cartSubtotal();
+        const fee = state.flowData.fee || 0;
+        const lines = state.cart.map((i) => `- ${i.qty}x ${i.name}: ${money(i.price * i.qty)}`).join("\n");
+        botReply(
+          `Order Summary:\n${lines}\nSubtotal: ${money(sub)}\nDelivery Fee (${state.flowData.area}): ${money(fee)}\nTotal: ${money(sub + fee)}\nAddress: ${state.flowData.address}\nName: ${state.flowData.name} (${state.flowData.phone})\nPayment: Cash on delivery\n\nConfirm this order?`,
+          {
+            pills: [
+              { label: "Confirm Order", action: () => confirmOrder() },
+              { label: "Cancel", action: () => { state.flow = null; botReply("Order cancelled."); } },
+            ],
+          }
+        );
+        return;
+      }
+    } else if (state.flow === "dining") {
+      if (state.flowStep === "party") {
+        state.flowData.partySize = msg;
+        state.flowStep = "date";
+        botReply("What date would you like the table? Please use YYYY-MM-DD (e.g., 2026-12-20).");
+        return;
+      }
+      if (state.flowStep === "date") {
+        if (!isValidReservationDate(msg)) {
+          botReply("Please enter a valid date in YYYY-MM-DD format that is today or later.");
+          return;
+        }
+        state.flowData.date = msg;
+        state.flowStep = "time";
+        botReply("What time would you like the table? (e.g., 8:00 PM)");
+        return;
+      }
+      if (state.flowStep === "time") {
+        state.flowData.time = msg;
+        state.flowStep = "name";
+        botReply("Under what name should we reserve the table?");
+        return;
+      }
+      if (state.flowStep === "name") {
+        state.flowData.name = msg;
+        state.flowStep = "confirm";
+        botReply(
+          `Table Booking Summary:\n- Branch: ${state.flowData.branch}\n- Guests: ${state.flowData.partySize}\n- Date: ${state.flowData.date}\n- Time: ${state.flowData.time}\n- Name: ${state.flowData.name}\n\nConfirm this table reservation?`,
+          {
+            pills: [
+              { label: "Confirm Table", action: () => confirmOrder() },
+              { label: "Cancel", action: () => { state.flow = null; botReply("Reservation cancelled."); } },
+            ],
+          }
+        );
+        return;
+      }
+    } else if (state.flow === "takeaway") {
+      if (state.flowStep === "name") {
+        state.flowData.name = msg;
+        state.flowStep = "phone";
+        botReply("Please enter your phone number:");
+        return;
+      }
+      if (state.flowStep === "phone") {
+        state.flowData.phone = msg;
+        state.flowStep = "confirm";
+        const sub = cartSubtotal();
+        const lines = state.cart.map((i) => `- ${i.qty}x ${i.name}: ${money(i.price * i.qty)}`).join("\n");
+        botReply(
+          `Takeaway Summary:\n${lines}\nTotal: ${money(sub)}\nPickup Branch: ${state.flowData.branch}\nName: ${state.flowData.name} (${state.flowData.phone})\n\nConfirm takeaway order?`,
+          {
+            pills: [
+              { label: "Confirm Takeaway", action: () => confirmOrder() },
+              { label: "Cancel", action: () => { state.flow = null; botReply("Takeaway cancelled."); } },
+            ],
+          }
+        );
+        return;
+      }
+    }
+
+    if (lower.includes("track") || lower.includes("where is my order")) {
+      trackLatestOrder();
+      return;
+    }
+    if (lower === "menu" || lower === "show me the menu" || lower === "show menu") {
+      showCategories();
+      return;
+    }
+
+    // Otherwise call Groq-backed /api/v1/assistant/chat with typing indicator
+    state.sending = true;
+    chatSend.disabled = true;
+    showTyping();
+
+    try {
+      const data = await requestJSON("/api/v1/assistant/chat", {
+        method: "POST",
+        body: JSON.stringify({ message: msg, history: state.history }),
+      });
+      const reply = data.reply || data.detail || "Sorry, I could not process that.";
+      await botReply(reply, { thinkingAlreadyVisible: true });
+      state.history.push({ role: "user", content: msg }, { role: "assistant", content: reply });
+      if (state.history.length > 16) state.history = state.history.slice(-16);
+    } catch (error) {
+      hideTyping();
+      console.error("Assistant request failed:", error);
+      await botReply("I couldn't reach the concierge just now. Please try again.");
+    } finally {
+      state.sending = false;
+      chatSend.disabled = false;
+      chatInput.focus();
+    }
+  }
+
+  function localDateKey(value) {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "";
+    return [
+      date.getFullYear(),
+      String(date.getMonth() + 1).padStart(2, "0"),
+      String(date.getDate()).padStart(2, "0"),
+    ].join("-");
+  }
+
+  function appendOrderCard(container, order) {
+    const card = document.createElement("article");
+    card.className = "dashboard-order";
+
+    const head = document.createElement("div");
+    head.className = "dashboard-order-head";
+    const title = document.createElement("strong");
+    title.textContent = order.id;
+    const type = document.createElement("span");
+    type.className = "order-type-tag";
+    type.textContent = order.typeLabel;
+    head.append(title, type);
+
+    const meta = document.createElement("div");
+    meta.className = "dashboard-order-meta";
+    const addLine = (label, value) => {
+      if (!value) return;
+      const line = document.createElement("div");
+      line.textContent = `${label}: ${value}`;
+      meta.appendChild(line);
+    };
+    const items = (order.items || []).map((item) => `${item.qty}x ${item.name}`).join(", ");
+    addLine("Items", items || `Table for ${order.details?.partySize || "-"} at ${order.details?.time || "-"}`);
+    addLine("Reservation date", order.type === "dining" ? order.details?.date : "");
+    addLine("Status", order.status);
+    addLine("Placed", new Date(order.created_at).toLocaleString());
+    addLine("Branch", order.details?.branch);
+    addLine("Area", order.details?.area);
+    addLine("Address", order.details?.address);
+    addLine("Total", Number(order.total) > 0 ? `${money(order.total)} · ${order.payment}` : order.payment);
+    addLine("Estimated time", order.eta);
+    card.append(head, meta);
+    container.appendChild(card);
+  }
+
+  function renderPeriod(orders, period) {
+    const columns = {
+      delivery: $(`#${period}Delivery`),
+      dining: $(`#${period}Dining`),
+      takeaway: $(`#${period}Takeaway`),
+    };
+    let count = 0;
+    for (const [type, column] of Object.entries(columns)) {
+      column.innerHTML = "";
+      const group = orders.filter((order) => order.type === type);
+      count += group.length;
+      if (!group.length) {
+        const empty = document.createElement("p");
+        empty.className = "dashboard-empty";
+        empty.textContent = "No matching orders.";
+        column.appendChild(empty);
+        continue;
+      }
+      for (const order of group) appendOrderCard(column, order);
+    }
+    $(`#${period}OrderCount`).textContent = count;
+  }
+
+  function renderDashboard() {
+    if (!dashboardPage || dashboardPage.hidden) return;
+    const from = $("#orderDateFrom").value;
+    const to = $("#orderDateTo").value;
+    const type = $("#orderTypeFilter").value;
+    const today = localDateKey(new Date());
+    if (from && to && from > to) {
+      dashboardNotice.textContent = "The start date must be on or before the end date.";
+      dashboardNotice.hidden = false;
+      renderPeriod([], "current");
+      renderPeriod([], "previous");
+      return;
+    }
+    const filtered = state.orders.filter((order) => {
+      if (type !== "all" && order.type !== type) return false;
+      const date = localDateKey(order.created_at);
+      if (!date || (from && date < from) || (to && date > to)) return false;
+      return true;
+    });
+    const current = filtered.filter((order) => localDateKey(order.created_at) >= today);
+    const previous = filtered.filter((order) => localDateKey(order.created_at) < today);
+    dashboardNotice.textContent = filtered.length
+      ? ""
+      : state.orders.length
+        ? "No orders match these filters."
+        : "No orders yet. Start a chat to place your first order or book a table.";
+    dashboardNotice.hidden = false;
+    renderPeriod(current, "current");
+    renderPeriod(previous, "previous");
+  }
+
+  function ownerHeaders() {
+    if (!state.ownerPassword) return {};
+    const bytes = new TextEncoder().encode(`owner:${state.ownerPassword}`);
+    const binary = Array.from(bytes, (byte) => String.fromCharCode(byte)).join("");
+    return { Authorization: `Basic ${btoa(binary)}` };
+  }
+
+  function showOwnerError(error, action) {
+    const notice = $("#ownerNotice");
+    notice.textContent = `Unable to ${action}: ${error.message}`;
+    notice.classList.add("error");
+    notice.hidden = false;
+    if (error.status === 401) {
+      signOutOwner();
+    }
+  }
+
+  async function deleteManagedCustomer(customer) {
+    if (!window.confirm(`Delete ${customer.name} (${customer.customer_id}) and all saved orders? This cannot be undone.`)) return;
+    try {
+      await requestJSON(
+        `/api/v1/customers/${encodeURIComponent(customer.customer_id)}`,
+        { method: "DELETE", headers: ownerHeaders() }
+      );
+      if ($("#ownerOriginalCustomerId").value === customer.customer_id) {
+        resetOwnerCustomerForm();
+      }
+      await loadOwnerCustomers();
+      const notice = $("#ownerNotice");
+      notice.textContent = "Customer and saved orders deleted.";
+      notice.classList.remove("error");
+      notice.hidden = false;
+    } catch (error) {
+      showOwnerError(error, "delete customer");
+    }
+  }
+
+  function resetOwnerCustomerForm() {
+    $("#ownerCustomerForm").reset();
+    $("#ownerOriginalCustomerId").value = "";
+    $("#ownerFormHeading").textContent = "Add customer";
+    $("#ownerSaveCustomer").textContent = "Add customer";
+    $("#ownerCancelEdit").hidden = true;
+  }
+
+  function startEditingCustomer(customer) {
+    $("#ownerOriginalCustomerId").value = customer.customer_id;
+    $("#ownerCustomerId").value = customer.customer_id;
+    $("#ownerCustomerName").value = customer.name;
+    $("#ownerCustomerMobile").value = customer.mobile_number || "";
+    $("#ownerCustomerAddress").value = customer.address || "";
+    $("#ownerFormHeading").textContent = `Update customer ${customer.customer_id}`;
+    $("#ownerSaveCustomer").textContent = "Save changes";
+    $("#ownerCancelEdit").hidden = false;
+    $("#ownerNotice").hidden = true;
+    $("#ownerCustomerId").focus();
+    window.scrollTo(0, 0);
+  }
+
+  function renderOwnerCustomers() {
+    const tableBody = $("#ownerCustomerTableBody");
+    tableBody.replaceChildren();
+    $("#ownerCustomerCount").textContent = state.customers.length;
+    $("#ownerCustomerEmpty").hidden = state.customers.length > 0;
+    $(".owner-customer-table-wrap").hidden = state.customers.length === 0;
+    if (!state.customers.length) {
+      return;
+    }
+
+    const ordersByCustomer = new Map();
+    for (const order of state.ownerOrders) {
+      const orders = ordersByCustomer.get(order.customer_id) || [];
+      orders.push(order);
+      ordersByCustomer.set(order.customer_id, orders);
+    }
+
+    for (const customer of state.customers) {
+      const customerOrders = ordersByCustomer.get(customer.customer_id) || [];
+      const row = document.createElement("tr");
+      for (const value of [
+        customer.customer_id,
+        customer.name,
+        customer.mobile_number || "—",
+        customer.address || "—",
+      ]) {
+        const cell = document.createElement("td");
+        cell.textContent = value;
+        row.appendChild(cell);
+      }
+
+      const ordersCell = document.createElement("td");
+      const viewOrders = document.createElement("button");
+      viewOrders.type = "button";
+      viewOrders.className = "chat-pill";
+      viewOrders.textContent = `View orders (${customerOrders.length})`;
+      viewOrders.disabled = customerOrders.length === 0;
+      viewOrders.setAttribute("aria-expanded", "false");
+      ordersCell.appendChild(viewOrders);
+      row.appendChild(ordersCell);
+
+      const actionsCell = document.createElement("td");
+      const actions = document.createElement("div");
+      actions.className = "owner-customer-actions";
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.className = "btn owner-edit";
+      edit.textContent = "Update";
+      edit.addEventListener("click", () => startEditingCustomer(customer));
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "btn owner-delete";
+      remove.textContent = "Delete";
+      remove.addEventListener("click", () => deleteManagedCustomer(customer));
+      actions.append(edit, remove);
+      actionsCell.appendChild(actions);
+      row.appendChild(actionsCell);
+      tableBody.appendChild(row);
+
+      const ordersRow = document.createElement("tr");
+      ordersRow.className = "owner-orders-row";
+      ordersRow.hidden = true;
+      const ordersDetails = document.createElement("td");
+      ordersDetails.colSpan = 6;
+      const orderList = document.createElement("div");
+      orderList.className = "owner-order-list";
+      for (const order of customerOrders) {
+        appendOrderCard(orderList, normalizeOrder(order));
+      }
+      ordersDetails.appendChild(orderList);
+      ordersRow.appendChild(ordersDetails);
+      tableBody.appendChild(ordersRow);
+
+      viewOrders.addEventListener("click", () => {
+        ordersRow.hidden = !ordersRow.hidden;
+        viewOrders.setAttribute("aria-expanded", String(!ordersRow.hidden));
+      });
+    }
+  }
+
+  async function loadOwnerCustomers() {
+    const notice = $("#ownerNotice");
+    notice.textContent = "Loading customers...";
+    notice.classList.remove("error");
+    notice.hidden = false;
+    const [customers, orders] = await Promise.all([
+      requestJSON("/api/v1/customers", { headers: ownerHeaders() }),
+      requestJSON("/api/v1/customers/orders", { headers: ownerHeaders() }),
+    ]);
+    state.customers = customers;
+    state.ownerOrders = orders;
+    renderOwnerCustomers();
+    notice.hidden = true;
+  }
+
+  async function openOwnerDashboard() {
+    if (!state.ownerSignedIn) return;
+    homePage.hidden = true;
+    homeFooter.hidden = true;
+    dashboardPage.hidden = true;
+    ownerPage.hidden = false;
+    chatWidget.hidden = true;
+    chatLauncher.hidden = false;
+    window.scrollTo(0, 0);
+    try {
+      await loadOwnerCustomers();
+    } catch (error) {
+      console.error("Unable to load customers:", error);
+      showOwnerError(error, "load customers");
+    }
+  }
+
+  async function openDashboard() {
+    if (state.ownerSignedIn) {
+      await openOwnerDashboard();
+      return;
+    }
+    if (!state.authenticated) {
+      promptSignIn("Sign in to view your customer orders.");
+      return;
+    }
+    homePage.hidden = true;
+    homeFooter.hidden = true;
+    dashboardPage.hidden = false;
+    dashboardWelcome.textContent = "View the orders placed with your customer account.";
+    dashboardNotice.textContent = "Loading your order history...";
+    dashboardNotice.hidden = false;
+    chatWidget.hidden = true;
+    chatLauncher.hidden = false;
+    window.scrollTo(0, 0);
+    try {
+      await loadCustomerOrders();
+    } catch (error) {
+      console.error("Unable to load order history:", error);
+      dashboardNotice.textContent = `Unable to load your orders: ${error.message}`;
+      dashboardNotice.hidden = false;
+    }
+  }
+
+  async function openCustomerOrders() {
+    if (!state.authenticated) {
+      promptSignIn("Sign in to view your customer orders.");
+      return;
+    }
+    await openDashboard();
+    $("#customerOrdersSection").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function returnHome() {
+    dashboardPage.hidden = true;
+    ownerPage.hidden = true;
+    homePage.hidden = false;
+    homeFooter.hidden = false;
+    window.scrollTo(0, 0);
   }
 
   function renderMenu() {
-    const list = $("#menuList");
-    if (!list) return;
-    const items = visibleItems();
+    const items =
+      state.category === "All"
+        ? state.menu
+        : state.menu.filter((d) => (d.category || "Other") === state.category);
+
+    menuList.innerHTML = "";
     if (!items.length) {
-      list.innerHTML = `<p class="empty">Nothing in this part of the ledger.</p>`;
-      return;
-    }
-    list.innerHTML = items.map((item, index) => `
-      <button class="dish" type="button" data-menu-id="${esc(item.menu_id)}">
-        <span class="dish-index">${String(index + 1).padStart(2, "0")}</span>
-        <span>
-          <span class="dish-name">${esc(item.item_name)}</span>
-          <span class="dish-cat">${esc(item.category)} · ${esc(item.prep_time_min)} min</span>
-        </span>
-        <span class="dish-leader" aria-hidden="true"></span>
-        <span class="dish-price">${money(item.base_price_pkr)}<small>${esc(item.currency || "PKR")}</small></span>
-      </button>
-    `).join("");
-
-    list.onclick = (event) => {
-      const btn = event.target.closest("[data-menu-id]");
-      if (!btn) return;
-      openDish(btn.dataset.menuId);
-    };
-  }
-
-  /* ---------------- dish sheet ---------------- */
-
-  const AVAIL_LABEL = {
-    AVAILABLE: "available tonight",
-    UNAVAILABLE: "out of stock",
-    NO_RECIPE: "recipe not costed",
-    NOT_ACTIVE: "not on the menu",
-  };
-
-  async function openDish(menuId) {
-    state.dishId = menuId;
-    const dialog = $("#dishDialog");
-    const body = $("#dishBody");
-    if (!dialog || !body) return;
-
-    body.innerHTML = `<p class="empty">Reading the passport…</p>`;
-    if (!dialog.open) dialog.showModal();
-
-    try {
-      const requests = [
-        api(`/menu/items/${encodeURIComponent(menuId)}`),
-        api(`/menu/items/${encodeURIComponent(menuId)}/addons`).catch(() => []),
-      ];
-      if (state.branchId) {
-        requests.push(
-          api(`/inventory/availability/${encodeURIComponent(menuId)}?branch_id=${encodeURIComponent(state.branchId)}`)
-            .catch(() => null)
-        );
-      }
-
-      const [detail, addons, availability] = await Promise.all(requests);
-      const branch = state.branches.find((b) => b.branch_id === state.branchId);
-
-      const facts = [
-        detail.item_type,
-        `${detail.prep_time_min} min`,
-        detail.service_window,
-        detail.dietary_hint,
-        detail.allergen_hint ? `allergens: ${detail.allergen_hint}` : null,
-      ].filter(Boolean);
-
-      const variants = (detail.variants || []).map((v) => `
-        <div class="variant">
-          <span>${esc(v.variant_name)}
-            ${v.approved_for_orders ? "" : "<small>not orderable</small>"}
-          </span>
-          <b>${money(v.price_pkr)}</b>
-        </div>
-      `).join("");
-
-      const addonPills = (addons || []).map((a) => `
-        <span>${esc(a.addon_name)}<i>+${money(a.price_pkr)}</i></span>
-      `).join("");
-
-      let availabilityHtml = "";
-      if (availability) {
-        const portions = Number(availability.max_portions) || 0;
-        availabilityHtml = `
-          <div class="avail-box" data-status="${esc(availability.status)}">
-            <b>${portions}</b>
-            <p>${esc(AVAIL_LABEL[availability.status] || availability.status)}
-              ${branch ? `· ${esc(branch.branch_name)}` : ""}</p>
-            <p>${esc(availability.reason || "Estimated from today's recipe and branch stock.")}</p>
-          </div>
-        `;
-      }
-
-      body.innerHTML = `
-        <p class="sheet-kicker">${esc(detail.menu_id)} · ${esc(detail.category)}</p>
-        <h3 class="sheet-title">${esc(detail.item_name)}</h3>
-        <p class="sheet-price">${money(detail.base_price_pkr)} <small>${esc(detail.currency || "PKR")} · base</small></p>
-        ${detail.description ? `<p class="sheet-desc">${esc(detail.description)}</p>` : ""}
-        <div class="sheet-facts">${facts.map((f) => `<span>${esc(f)}</span>`).join("")}</div>
-        ${variants ? `<p class="sheet-sub">Portions</p>${variants}` : ""}
-        ${addonPills ? `<p class="sheet-sub">Add to it</p><div class="addon-pills">${addonPills}</div>` : ""}
-        ${availabilityHtml}
-      `;
-    } catch (err) {
-      body.innerHTML = `<p class="empty">Could not open this dish: ${esc(err.message)}</p>`;
-    }
-  }
-
-  function closeDish() {
-    const dialog = $("#dishDialog");
-    if (dialog && dialog.open) dialog.close();
-  }
-
-  /* ---------------- supply ---------------- */
-
-  function renderBranchOptions() {
-    const sel = $("#branchSelect");
-    if (!sel) return;
-    sel.innerHTML = state.branches.map((b) => `
-      <option value="${esc(b.branch_id)}">${esc(b.branch_name)}</option>
-    `).join("");
-    if (state.branches.length) {
-      state.branchId = state.branchId || state.branches[0].branch_id;
-      sel.value = state.branchId;
-    }
-  }
-
-  function renderDishOptions() {
-    const sel = $("#dishSelect");
-    if (!sel) return;
-    sel.innerHTML = state.items.map((i) => `
-      <option value="${esc(i.menu_id)}">${esc(i.item_name)}</option>
-    `).join("");
-    if (state.items.length) {
-      state.dishId = state.dishId || state.items[0].menu_id;
-      sel.value = state.dishId;
-    }
-  }
-
-  async function loadSupply() {
-    if (!state.branchId) return;
-    loadLowStock();
-    loadAvailability();
-  }
-
-  async function loadLowStock() {
-    const list = $("#lowStock");
-    if (!list) return;
-    list.innerHTML = `<li class="empty">Reading stock…</li>`;
-    try {
-      const stock = await api(
-        `/inventory/branches/${encodeURIComponent(state.branchId)}/stock?limit=500`
-      );
-      const low = stock
-        .filter((s) => s.stock_status && s.stock_status !== "OK")
-        .sort((a, b) => (Number(a.available) || 0) - (Number(b.available) || 0))
-        .slice(0, 7);
-
-      if (!low.length) {
-        list.innerHTML = `<li class="empty">Everything is comfortably stocked.</li>`;
-        return;
-      }
-      list.innerHTML = low.map((s) => `
-        <li>
-          <span>${esc(s.ingredient_name)}
-            <em>${esc(s.stock_status)}</em>
-          </span>
-          <span>${Number(s.available).toFixed(1)} ${esc(s.unit)}</span>
-        </li>
-      `).join("");
-    } catch (err) {
-      list.innerHTML = `<li class="empty">Stock unavailable: ${esc(err.message)}</li>`;
-    }
-  }
-
-  async function loadAvailability() {
-    const gauge = $("#gauge");
-    const number = $("#portions");
-    const status = $("#portionStatus");
-    const detail = $("#portionDetail");
-    const bar = $("#portionBar");
-    if (!gauge || !state.branchId || !state.dishId) return;
-
-    gauge.dataset.status = "idle";
-    if (status) status.textContent = "reading the pass…";
-    if (detail) detail.textContent = "";
-    if (bar) bar.style.width = "0%";
-
-    try {
-      const a = await api(
-        `/inventory/availability/${encodeURIComponent(state.dishId)}?branch_id=${encodeURIComponent(state.branchId)}`
-      );
-      const portions = Number(a.max_portions) || 0;
-      const branch = state.branches.find((b) => b.branch_id === state.branchId);
-      const dish = state.items.find((i) => i.menu_id === state.dishId);
-
-      gauge.dataset.status = a.status === "AVAILABLE" ? "ok" : "no";
-      if (number) countUp(number, portions);
-      if (status) {
-        status.textContent = `${AVAIL_LABEL[a.status] || a.status}${branch ? ` · ${branch.branch_name}` : ""}`;
-      }
-      if (detail) {
-        detail.textContent = a.reason
-          || `${dish ? dish.item_name : "This dish"} — estimated from the recipe and today's ${branch ? branch.branch_name : "branch"} stock.`;
-      }
-      if (bar) {
-        const cap = Math.max(20, Math.min(60, portions * 2 || 20));
-        bar.style.width = `${Math.min(100, Math.round((portions / cap) * 100))}%`;
-      }
-    } catch (err) {
-      gauge.dataset.status = "no";
-      if (number) number.textContent = "—";
-      if (status) status.textContent = "not available";
-      if (detail) detail.textContent = err.message;
-    }
-  }
-
-  /* ---------------- archive search ---------------- */
-
-  function highlight(text, query) {
-    const safe = esc(text);
-    const terms = query.split(/\s+/).map((t) => t.trim()).filter((t) => t.length > 2);
-    if (!terms.length) return safe;
-    const pattern = new RegExp(
-      `(${terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`,
-      "gi"
-    );
-    return safe.replace(pattern, "<mark>$1</mark>");
-  }
-
-  async function runSearch(query) {
-    const box = $("#searchResults");
-    if (!box) return;
-    const q = query.trim();
-    if (!q) {
-      box.innerHTML = `<p class="empty">Type a few words first.</p>`;
+      menuList.innerHTML = "<p class='lead'>No dishes found in this category.</p>";
       return;
     }
 
-    box.innerHTML = `<p class="empty">Listening for “${esc(q)}” in the kitchen notes…</p>`;
-    try {
-      const data = await api("/search/semantic", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: q, top_k: 6, min_score: 0 }),
-      });
+    for (const d of items) {
+      const card = document.createElement("article");
+      card.className = "dish";
+      const art = document.createElement("div");
+      art.className = "art";
+      art.setAttribute("aria-hidden", "true");
+      art.textContent = emojiFor(`${d.name} ${d.category || ""}`);
 
-      if (!data.results || !data.results.length) {
-        box.innerHTML = `<p class="empty">No notes matched “${esc(q)}”. Try another phrase.</p>`;
-        return;
+      const body = document.createElement("div");
+      body.className = "body";
+      if (d.category) {
+        const cat = document.createElement("span");
+        cat.className = "cat";
+        cat.textContent = d.category;
+        body.appendChild(cat);
+      }
+      const h3 = document.createElement("h3");
+      h3.textContent = d.name;
+      body.appendChild(h3);
+      if (d.description) {
+        const p = document.createElement("p");
+        p.textContent = d.description;
+        body.appendChild(p);
       }
 
-      const max = Math.max(...data.results.map((r) => Number(r.score) || 0), 0.0001);
-      const ranking = data.mode === "keyword" ? "keyword matches" : "semantic matches";
-      box.innerHTML = `
-        <p class="results-head">${data.count} passage${data.count === 1 ? "" : "s"} · ${ranking}</p>
-        ${data.results.map((r) => {
-          const score = Math.max(0, Number(r.score) || 0);
-          const width = Math.max(4, Math.round((score / max) * 100));
-          return `
-            <article class="result">
-              <div class="result-score">${score.toFixed(3)}<i style="--w:${width}%"></i></div>
-              <div>
-                <p class="result-meta">
-                  ${esc(r.document_title || r.document_id)}
-                  ${r.section ? ` · ${esc(r.section)}` : ""}
-                </p>
-                <p class="result-text">${highlight(r.content, q)}</p>
-              </div>
-            </article>
-          `;
-        }).join("")}
-      `;
-    } catch (err) {
-      box.innerHTML = `<p class="empty">Search failed: ${esc(err.message)}</p>`;
-    }
-  }
-
-  /* ---------------- concierge ---------------- */
-
-  const SUGGESTIONS = [
-    "What should I order for two?",
-    "Which dishes are running low tonight?",
-    "Something smoky and not too spicy.",
-    "What can I get for breakfast at 4am?",
-  ];
-
-  function renderSuggestions() {
-    const wrap = $("#suggestions");
-    if (!wrap) return;
-    wrap.innerHTML = SUGGESTIONS.map((s) => `
-      <button type="button">${esc(s)}</button>
-    `).join("");
-    wrap.onclick = (e) => {
-      const btn = e.target.closest("button");
-      if (!btn || state.busy) return;
-      const input = $("#chatInput");
-      if (input) input.value = btn.textContent.trim();
-      sendChat();
-    };
-  }
-
-  function addMessage(role, text, { error = false, typing = false } = {}) {
-    const box = $("#messages");
-    if (!box) return null;
-    const el = document.createElement("div");
-    el.className = `msg ${role}${error ? " error" : ""}${typing ? " typing" : ""}`;
-    el.innerHTML = `
-      <span class="msg-label">${role === "user" ? "You" : "Concierge"}</span>
-      <p></p>
-    `;
-    const p = $("p", el);
-    if (role === "assistant") {
-      p.innerHTML = formatRich(text);
-    } else {
-      p.textContent = text;
-    }
-    box.appendChild(el);
-    box.scrollTop = box.scrollHeight;
-    return el;
-  }
-
-  function formatRich(text) {
-    return esc(text)
-      .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
-      .replace(/(^|[\s(])\*([^*\n]+)\*/g, "$1<em>$2</em>");
-  }
-
-  async function sendChat() {
-    if (state.busy) return;
-    const input = $("#chatInput");
-    const form = $("#chatForm");
-    const button = form ? $("button", form) : null;
-    if (!input) return;
-
-    const message = input.value.trim();
-    if (!message) return;
-
-    addMessage("user", message);
-    state.history.push({ role: "user", content: message });
-    input.value = "";
-    input.style.height = "auto";
-    state.busy = true;
-    if (button) button.disabled = true;
-
-    const typing = addMessage("assistant", "consulting the pass", { typing: true });
-
-    try {
-      const data = await api("/assistant/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message,
-          history: state.history.slice(-24, -1),
-          branch_id: state.branchId || null,
-        }),
+      const row = document.createElement("div");
+      row.className = "row";
+      const price = document.createElement("span");
+      price.className = "price";
+      price.textContent = money(d.price_pkr ?? d.price);
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = state.authenticated ? "Order in chat" : "Sign in to order";
+      btn.addEventListener("click", () => {
+        openChat();
+        addToCart(d);
       });
-      if (typing) typing.remove();
-      addMessage("assistant", data.reply);
-      state.history.push({ role: "assistant", content: data.reply });
-    } catch (err) {
-      if (typing) typing.remove();
-      addMessage("assistant", err.message, { error: true });
-    } finally {
-      state.busy = false;
-      if (button) button.disabled = false;
-      input.focus();
+
+      row.append(price, btn);
+      body.appendChild(row);
+      card.append(art, body);
+      menuList.appendChild(card);
     }
   }
 
-  /* ---------------- ops ---------------- */
-
-  function setOpsOpen(open) {
-    document.body.classList.toggle("ops-open", open);
-    const panel = $("#opsPanel");
-    if (panel) panel.setAttribute("aria-hidden", String(!open));
-  }
-
-  async function refreshDomain(domain) {
-    const token = ($("#opsToken")?.value || "").trim();
-    const jobBox = $("#opsJob");
-    const buttons = $$(".ops-buttons button");
-    if (!token) { toast("Add the admin token first."); return; }
-
-    buttons.forEach((b) => { b.disabled = true; });
-    if (jobBox) jobBox.textContent = `Queueing ${domain} refresh…`;
-
-    try {
-      const job = await api(`/admin/refresh/${encodeURIComponent(domain)}`, {
-        method: "POST",
-        headers: { "X-Admin-Token": token },
+  function renderChips() {
+    const cats = ["All", ...new Set(state.menu.map((d) => d.category || "Other"))];
+    chipsEl.innerHTML = "";
+    for (const cat of cats) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "chip" + (cat === state.category ? " active" : "");
+      btn.textContent = cat;
+      btn.addEventListener("click", () => {
+        state.category = cat;
+        renderChips();
+        renderMenu();
       });
-      if (jobBox) jobBox.textContent = `Job ${job.job_id} · ${job.domain} · ${job.status}`;
-      toast(`${domain} refresh queued.`);
-
-      let attempts = 0;
-      const timer = setInterval(async () => {
-        attempts += 1;
-        try {
-          const status = await api(`/admin/jobs/${encodeURIComponent(job.job_id)}`, {
-            headers: { "X-Admin-Token": token },
-          });
-          if (jobBox) {
-            jobBox.textContent =
-              `Job ${status.job_id}\n` +
-              `${status.domain} · ${status.status}\n` +
-              (status.error ? `error: ${status.error}` : JSON.stringify(status.result || {}, null, 0));
-          }
-          if (["success", "error"].includes(status.status) || attempts > 45) {
-            clearInterval(timer);
-            buttons.forEach((b) => { b.disabled = false; });
-            if (status.status === "success") {
-              toast(`${domain} refresh finished.`);
-              await boot({ silent: true });
-            }
-          }
-        } catch (err) {
-          clearInterval(timer);
-          buttons.forEach((b) => { b.disabled = false; });
-          if (jobBox) jobBox.textContent = `Job lookup failed: ${err.message}`;
-        }
-      }, 1200);
-    } catch (err) {
-      buttons.forEach((b) => { b.disabled = false; });
-      if (jobBox) jobBox.textContent = err.message;
-      toast(err.message);
+      chipsEl.appendChild(btn);
     }
   }
 
-  /* ---------------- boot ---------------- */
-
-  async function loadStats() {
+  async function loadMenu() {
     try {
-      const [health, branches] = await Promise.all([
-        api("/search/health").catch(() => null),
-        api("/inventory/branches").catch(() => []),
-      ]);
-      countUp($("#statItems"), state.items.length);
-      countUp($("#statChunks"), health ? health.chunks_total : 0);
-      countUp($("#statBranches"), branches.length);
-    } catch {
-      /* stats are decorative; never block the page */
-    }
-  }
-
-  async function boot({ silent = false } = {}) {
-    try {
-      const [categories, items, branches] = await Promise.all([
-        api("/menu/categories"),
-        api("/menu/items?limit=500"),
-        api("/inventory/branches"),
-      ]);
-      state.categories = categories;
-      state.items = items;
-      state.branches = branches;
-
-      if (!state.items.some((i) => i.menu_id === state.dishId)) {
-        state.dishId = state.items.length ? state.items[0].menu_id : null;
-      }
-      if (!state.branches.some((b) => b.branch_id === state.branchId)) {
-        state.branchId = state.branches.length ? state.branches[0].branch_id : null;
-      }
-
+      const res = await fetch("/api/v1/menu/items?limit=500");
+      if (!res.ok) throw new Error(`Menu request failed: ${res.status}`);
+      const data = await res.json();
+      state.menu = Array.isArray(data)
+        ? data.map((item) => ({
+            ...item,
+            name: item.item_name,
+            price_pkr: item.base_price_pkr,
+          }))
+        : [];
       renderChips();
       renderMenu();
-      renderBranchOptions();
-      renderDishOptions();
-      await loadSupply();
-      loadStats();
-      if (!silent) toast("Ledger loaded from the live kitchen.");
-    } catch (err) {
-      const list = $("#menuList");
-      if (list) list.innerHTML = `<p class="empty">Could not reach the kitchen: ${esc(err.message)}</p>`;
-      toast(`Backend unreachable: ${err.message}`);
+    } catch (error) {
+      console.error("Unable to load menu:", error);
+      menuList.innerHTML = "<p class='lead'>Unable to load menu right now. Ask the concierge in chat!</p>";
     }
   }
 
-  function wire() {
-    const branchSel = $("#branchSelect");
-    if (branchSel) {
-      branchSel.onchange = () => {
-        state.branchId = branchSel.value;
-        loadSupply();
-        if (state.dishId && $("#dishDialog")?.open) openDish(state.dishId);
-      };
-    }
-
-    const dishSel = $("#dishSelect");
-    if (dishSel) {
-      dishSel.onchange = () => {
-        state.dishId = dishSel.value;
-        loadAvailability();
-      };
-    }
-
-    const searchForm = $("#searchForm");
-    if (searchForm) {
-      searchForm.onsubmit = (e) => {
-        e.preventDefault();
-        runSearch($("#searchInput")?.value || "");
-      };
-    }
-
-    const chatForm = $("#chatForm");
-    const chatInput = $("#chatInput");
-    if (chatForm) {
-      chatForm.onsubmit = (e) => { e.preventDefault(); sendChat(); };
-    }
-    if (chatInput) {
-      chatInput.onkeydown = (e) => {
-        if (e.key === "Enter" && !e.shiftKey) {
-          e.preventDefault();
-          sendChat();
-        }
-      };
-      chatInput.oninput = () => {
-        chatInput.style.height = "auto";
-        chatInput.style.height = `${Math.min(120, chatInput.scrollHeight)}px`;
-      };
-    }
-
-    $("#dishClose")?.addEventListener("click", closeDish);
-    $("#dishDialog")?.addEventListener("click", (e) => {
-      if (e.target.id === "dishDialog") closeDish();
-    });
-
-    $("#opsToggle")?.addEventListener("click", () => setOpsOpen(true));
-    $("#opsClose")?.addEventListener("click", () => setOpsOpen(false));
-
-    $$(".ops-buttons button").forEach((btn) => {
-      btn.addEventListener("click", () => refreshDomain(btn.dataset.domain));
-    });
-
-    document.addEventListener("keydown", (e) => {
-      const tag = (e.target.tagName || "").toLowerCase();
-      const typing = tag === "input" || tag === "textarea" || tag === "select";
-      if (e.key === "/" && !typing) {
-        e.preventDefault();
-        $("#searchInput")?.focus();
-      }
-      if (e.key === "Escape") {
-        setOpsOpen(false);
-        closeDish();
-      }
-    });
-  }
-
-  document.addEventListener("DOMContentLoaded", () => {
-    startClock();
-    startGlow();
-    startReveal();
-    renderSuggestions();
-    wire();
-    boot();
+  document.addEventListener("click", (e) => {
+    if (e.target.closest("[data-open-chat]")) openChat();
   });
+  chatLauncher.addEventListener("click", () => openChat());
+  chatClose.addEventListener("click", closeChat);
+  $("#chatEditProfile").addEventListener("click", () => {
+    toggleCustomerAuth();
+  });
+  $("#customerAuthToggle").addEventListener("click", toggleCustomerAuth);
+  $("#chatCartBtn").addEventListener("click", () => {
+    if (!state.authenticated) {
+      promptSignIn("Sign in to use your order cart.");
+      return;
+    }
+    if (!state.cart.length) {
+      botReply("Your cart is empty.", { pills: [{ label: "Show Menu", action: () => showCategories() }] });
+      return;
+    }
+    const lines = state.cart.map((i) => `- ${i.qty}x ${i.name}: ${money(i.price * i.qty)}`).join("\n");
+    botReply(`Your Cart:\n${lines}\nSubtotal: ${money(cartSubtotal())}`, {
+      pills: [
+        { label: "Checkout / Place Order", action: () => startCheckout() },
+        { label: "Clear Cart", action: () => { state.cart = []; updateCartBadge(); botReply("Cart cleared."); } },
+      ],
+    });
+  });
+  async function authenticateCustomer(createAccount) {
+    const profileError = $("#profileError");
+    const credentials = {
+      customer_id: $("#profId").value.trim(),
+      name: $("#profName").value.trim(),
+    };
+    if (createAccount) {
+      credentials.mobile_number = $("#profMobile").value.trim();
+      credentials.address = $("#profAddress").value.trim();
+      if (!credentials.mobile_number || !credentials.address) {
+        profileError.textContent = "Enter a mobile number and address to create your account.";
+        profileError.hidden = false;
+        return;
+      }
+    }
+    const buttons = [$("#profileSignIn"), $("#profileCreate")];
+    buttons.forEach((button) => { button.disabled = true; });
+    profileError.hidden = true;
+    try {
+      const signedInProfile = await requestJSON(
+        createAccount ? "/api/v1/customers/register" : "/api/v1/customers/login",
+        { method: "POST", body: JSON.stringify(credentials) }
+      );
+      const profile = {
+        customer_id: signedInProfile.customer_id,
+        name: signedInProfile.name,
+      };
+      state.profile = profile;
+      state.authenticated = true;
+      localStorage.setItem("ut_profile", JSON.stringify(profile));
+      updateAuthControls();
+      showProfileForm(false);
+      openChat();
+      try {
+        await loadCustomerOrders();
+      } catch (error) {
+        console.error("Unable to load order history after sign-in:", error);
+        dashboardNotice.textContent = `Unable to load order history: ${error.message}`;
+      }
+    } catch (error) {
+      console.error(createAccount ? "Customer registration failed:" : "Customer sign-in failed:", error);
+      profileError.textContent = error.message;
+      profileError.hidden = false;
+    } finally {
+      buttons.forEach((button) => { button.disabled = false; });
+    }
+  }
+  chatProfile.addEventListener("submit", (event) => {
+    event.preventDefault();
+    authenticateCustomer(false);
+  });
+  $("#profileSignIn").addEventListener("click", () => authenticateCustomer(false));
+  $("#profileCreate").addEventListener("click", () => authenticateCustomer(true));
+  $("#ownerLoginForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const passwordInput = $("#ownerPasswordInput");
+    const submit = $("#ownerLoginSubmit");
+    const errorNotice = $("#ownerLoginError");
+    submit.disabled = true;
+    errorNotice.hidden = true;
+    try {
+      await requestJSON("/api/v1/customers/owner/login", {
+        method: "POST",
+        body: JSON.stringify({ password: passwordInput.value }),
+      });
+      state.ownerPassword = passwordInput.value;
+      state.ownerSignedIn = true;
+      if (state.authenticated) signOut();
+      state.profile = null;
+      state.orders = [];
+      localStorage.removeItem("ut_profile");
+      passwordInput.value = "";
+      $("#ownerLoginPanel").hidden = true;
+      updateOrderBadge();
+      updateAuthControls();
+      await openOwnerDashboard();
+    } catch (error) {
+      console.error("Owner sign-in failed:", error);
+      errorNotice.textContent = error.message;
+      errorNotice.hidden = false;
+      passwordInput.select();
+    } finally {
+      submit.disabled = false;
+    }
+  });
+  $("#ownerLoginCancel").addEventListener("click", () => {
+    $("#ownerPasswordInput").value = "";
+    $("#ownerLoginPanel").hidden = true;
+  });
+  $("#ownerCustomerForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!state.ownerSignedIn) return;
+
+    const notice = $("#ownerNotice");
+    const originalId = $("#ownerOriginalCustomerId").value;
+    const payload = {
+      customer_id: $("#ownerCustomerId").value.trim(),
+      name: $("#ownerCustomerName").value.trim(),
+      mobile_number: $("#ownerCustomerMobile").value.trim(),
+      address: $("#ownerCustomerAddress").value.trim(),
+    };
+    const submit = $("#ownerSaveCustomer");
+    submit.disabled = true;
+    notice.hidden = true;
+    try {
+      const result = await requestJSON(
+        originalId
+          ? `/api/v1/customers/${encodeURIComponent(originalId)}`
+          : "/api/v1/customers",
+        {
+          method: originalId ? "PUT" : "POST",
+          headers: ownerHeaders(),
+          body: JSON.stringify(payload),
+        }
+      );
+      resetOwnerCustomerForm();
+      await loadOwnerCustomers();
+      notice.textContent = originalId
+        ? `Customer ${result.customer_id} updated.`
+        : `Customer ${result.customer_id} added.`;
+      notice.classList.remove("error");
+      notice.hidden = false;
+    } catch (error) {
+      showOwnerError(error, originalId ? "update customer" : "add customer");
+    } finally {
+      submit.disabled = false;
+    }
+  });
+  $("#ownerCancelEdit").addEventListener("click", resetOwnerCustomerForm);
+  $("#ownerAuthToggle").addEventListener("click", toggleOwnerAuth);
+  $("#openDashboard").addEventListener("click", openCustomerOrders);
+  $("#backHome").addEventListener("click", returnHome);
+  $("#ownerBackHome").addEventListener("click", returnHome);
+  ["orderTypeFilter", "orderDateFrom", "orderDateTo"].forEach((id) => {
+    $(`#${id}`).addEventListener("change", renderDashboard);
+  });
+  $("#clearOrderFilters").addEventListener("click", () => {
+    $("#orderTypeFilter").value = "all";
+    $("#orderDateFrom").value = "";
+    $("#orderDateTo").value = "";
+    renderDashboard();
+  });
+  chatForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    handleUserInput(chatInput.value);
+  });
+  $("#chatQuick").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-prompt]");
+    const orderBtn = e.target.closest("button[data-order-prompt]");
+    if (orderBtn) {
+      addUserBubble(orderBtn.textContent);
+      startFlow(orderBtn.dataset.orderPrompt);
+      return;
+    }
+    if (!btn) return;
+    const p = btn.dataset.prompt;
+    if (p.includes("menu")) { addUserBubble("Menu"); showCategories(); }
+    else handleUserInput(p);
+  });
+
+  updateOrderBadge();
+  updateAuthControls();
+  showProfileForm(false);
+  restoreCustomerSession();
+  loadMenu();
 })();

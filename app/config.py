@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     # Admin
     admin_token: str = "change-me"
     admin_job_max_history: int = 100
+    owner_password: str = Field(default="", repr=False)
 
     # Groq (AI concierge — key stays server-side)
     groq_api_key: str = ""

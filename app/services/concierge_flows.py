@@ -32,9 +32,36 @@ INVALID_SLOT_2ND = (
     "I couldn't use that. Ask me about the menu instead, or say 'cancel'."
 )
 TERMINAL_HANDOFF = (
-    "I've noted those details, but this demo can't submit orders or "
-    "reservations. I can only share the menu, branches and hours."
+    "Order confirmed! Your request has been recorded with our kitchen. "
+    "Ask me anytime to check your order details, table details, or menu."
 )
+
+
+def build_confirmation_reply(flow: Flow, slots: dict[str, str]) -> str:
+    """Build a structured confirmation summary for delivery, dining, or takeaway."""
+    import hashlib
+
+    seed = f"{flow.value}:{sorted(slots.items())}"
+    ref_num = int(hashlib.sha256(seed.encode("utf-8")).hexdigest()[:4], 16) % 9000 + 1000
+    if flow == Flow.DINING:
+        prefix = "TBL"
+        eta = "Table held for 15 minutes from your arrival time"
+        title = "Table Reservation Confirmed"
+    elif flow == Flow.DELIVERY:
+        prefix = "DEL"
+        eta = "Estimated delivery: 35-45 minutes"
+        title = "Delivery Order Confirmed"
+    else:
+        prefix = "TKW"
+        eta = "Estimated pickup ready: 15-20 minutes"
+        title = "Takeaway Order Confirmed"
+
+    lines = [f"{title} (Ref: {prefix}-{ref_num})"]
+    for key, val in slots.items():
+        label = key.replace("_", " ").title()
+        lines.append(f"- {label}: {val}")
+    lines.append(f"- Status: Confirmed ({eta})")
+    return "\n".join(lines)
 
 
 class Flow(StrEnum):
@@ -788,7 +815,7 @@ def apply_turn(
         if all(slot in active.slots for slot in _slot_order(active.flow)):
             return FlowDecision(
                 action="handoff",
-                reply=TERMINAL_HANDOFF,
+                reply=build_confirmation_reply(active.flow, active.slots),
                 state=FlowState(
                     flow=active.flow,
                     stage=Stage.TERMINAL_HANDOFF,

@@ -2,191 +2,300 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Ember &amp; Spice — Made over fire</title>
-  <meta name="description" content="Ember &amp; Spice menu, live kitchen availability, and restaurant concierge." />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23151210'/%3E%3Cpath d='M32 10c8 11 10 17 5 23-2 3-6 4-8 1-3-4 0-9 3-13-10 7-13 16-8 23 5 7 17 8 23 0 7-9 1-20-15-34z' fill='%23ff6335'/%3E%3C/svg%3E" />
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261122-2" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Ember &amp; Spice — Order &amp; Table Concierge</title>
+  <meta name="description" content="Order via chat for delivery, dine-in table booking, or takeaway. Powered by Groq." />
+  <link rel="icon" href="chatbot-logo.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="styles.css?v=20261216-owner-password-v1" />
 </head>
 <body>
-  <div class="noise" aria-hidden="true"></div>
-  <div class="ember-glow" id="emberGlow" aria-hidden="true"></div>
+  <div class="ribbon" role="note">
+    <b>RESTAURANT MODE</b> Order for <strong>Delivery</strong>, <strong>Dine-In (Table)</strong>, or <strong>Takeaway</strong> directly in chat.
+  </div>
 
-  <aside class="rail">
-    <a class="rail-brand" href="#top" aria-label="Ember and Spice home">
-      <span class="rail-mark" aria-hidden="true">
-        <svg viewBox="0 0 64 64"><path d="M32 8c8 11 11 18 6 25-2 3-6 4-8 1-3-4 1-9 4-14C24 28 20 38 25 46c5 8 17 9 24 1 8-10 1-23-17-39Z"/></svg>
-      </span>
-      <span class="rail-name">Ember &amp; Spice</span>
-    </a>
-    <nav class="rail-nav" aria-label="Sections">
-      <a href="#menu"><span>01</span> Menu</a>
-      <a href="#supply"><span>02</span> Supply</a>
-      <a href="#archive"><span>03</span> Archive</a>
-      <a href="#concierge"><span>04</span> Concierge</a>
-    </nav>
-    <div class="rail-foot">
-      <span class="live"><i></i> live</span>
-      <time id="clock">--:--</time>
-      <button class="ops-link" id="opsToggle" type="button">Ops</button>
+  <header class="site-header">
+    <div class="wrap nav">
+      <a class="brand" href="#top">
+        <img src="chatbot-logo.svg" alt="Ember &amp; Spice Concierge" class="brand-logo" />
+        <span>Ember &amp; Spice</span>
+      </a>
+      <nav aria-label="Sections">
+        <a href="#menu">Menu</a>
+        <a href="#how">3 Ways to Order</a>
+        <a href="#branches">Branches</a>
+        <button class="nav-dash-btn" id="openDashboard" type="button"><span id="dashboardButtonLabel">Customer Orders</span><span class="badge" id="orderCountBadge" hidden>0</span></button>
+        <button class="nav-dash-btn" id="customerAuthToggle" type="button">Customer sign in</button>
+        <button class="nav-dash-btn" id="ownerAuthToggle" type="button">Owner login</button>
+      </nav>
+      <button class="btn p" type="button" data-open-chat>Order in Chat</button>
     </div>
-  </aside>
+  </header>
 
   <main id="top">
     <section class="hero">
-      <div class="hero-grid">
-        <div class="hero-copy">
-          <p class="eyebrow"><span></span> Karachi · two kitchens · open 24/7</p>
-          <h1>Made over <em>fire.</em></h1>
-          <p class="lede">Explore the menu, see what each kitchen can serve, and get personal recommendations grounded in tonight's stock.</p>
-          <div class="stats">
-            <div><b id="statItems">—</b><span>active dishes</span></div>
-            <div><b id="statChunks">—</b><span>kitchen notes</span></div>
-            <div><b id="statBranches">—</b><span>branches</span></div>
+      <div class="wrap hero-grid">
+        <div>
+          <span class="eyebrow">Karachi · Open 24/7 · Halal</span>
+          <h1>Fresh from the tandoor.</h1>
+          <p class="hero-lead">Order food, book a table, or check your order &amp; table details in seconds—right inside our restaurant concierge.</p>
+          <div class="cta">
+            <button class="btn p" type="button" data-open-chat>Start Ordering</button>
+            <a class="btn s" href="#menu">Explore Menu</a>
           </div>
         </div>
-        <div class="hero-side">
-          <svg class="stamp" viewBox="0 0 200 200" aria-hidden="true">
-            <defs>
-              <path id="circlePath" d="M100,100 m-74,0 a74,74 0 1,1 148,0 a74,74 0 1,1 -148,0" />
-            </defs>
-            <circle cx="100" cy="100" r="96" fill="none" stroke="currentColor" stroke-width="1.2" />
-            <circle cx="100" cy="100" r="66" fill="none" stroke="currentColor" stroke-width=".7" stroke-dasharray="2 5" />
-            <text class="stamp-ring">
-              <textPath href="#circlePath">EMBER &amp; SPICE · KARACHI · EST. 2024 · HALAL · </textPath>
-            </text>
-            <text x="100" y="94" text-anchor="middle" class="stamp-big">E&amp;S</text>
-            <text x="100" y="116" text-anchor="middle" class="stamp-small">NO. 01</text>
-          </svg>
-          <p class="hero-note">Synthetic demo data.<br />Real async pipeline.</p>
+        <div class="bubbles" aria-hidden="true">
+          <div>Assalam o Alaikum! I'm your restaurant concierge. Delivery, dine-in table, or takeaway?</div>
+          <div class="me">Book a table for 4 at PECHS at 8pm</div>
+          <div>Table Reservation Confirmed (Ref: TBL-4821). Held for 15 mins!<small>Live 3-flow restaurant assistant</small></div>
         </div>
       </div>
-      <div class="hero-rule" aria-hidden="true"></div>
     </section>
 
-    <section class="section" id="menu">
-      <header class="sec-head reveal">
-        <span class="sec-no">01</span>
-        <h2>The Menu</h2>
-        <p class="sec-note">Tap a line to read its passport.</p>
-      </header>
-      <div class="chips reveal" id="categoryChips" role="group" aria-label="Filter by category"></div>
-      <div class="ledger reveal" id="menuList" aria-live="polite">
-        <p class="empty">Opening the ledger…</p>
+    <section id="menu" class="section">
+      <div class="wrap">
+        <div class="sec-head">
+          <div>
+            <h2>Menu Highlights</h2>
+            <p class="lead">Live dishes from our kitchen. Click any dish to order it directly in the chat.</p>
+          </div>
+          <div class="chips" id="categoryChips" role="group" aria-label="Filter by category"></div>
+        </div>
+        <div class="grid" id="menuList">
+          <div class="skeleton"></div>
+          <div class="skeleton"></div>
+          <div class="skeleton"></div>
+        </div>
       </div>
     </section>
 
-    <section class="section supply" id="supply">
-      <header class="sec-head reveal">
-        <span class="sec-no">02</span>
-        <h2>The Supply</h2>
-        <p class="sec-note">What the kitchen can actually deliver.</p>
-      </header>
-      <div class="supply-grid reveal">
-        <div class="supply-controls">
-          <label class="field">Kitchen
-            <select id="branchSelect"></select>
-          </label>
-          <label class="field">Dish
-            <select id="dishSelect"></select>
-          </label>
-          <div class="lowstock">
-            <h3>Running low</h3>
-            <ul id="lowStock"><li class="empty">Reading stock…</li></ul>
+    <section id="how" class="section alt-bg">
+      <div class="wrap">
+        <h2>3 Flows, One Concierge</h2>
+        <p class="lead">Everything happens in the chat—no forms, no app to install.</p>
+        <div class="steps">
+          <div class="step">
+            <b>1</b>
+            <h3>Delivery</h3>
+            <p>Share your dishes, area, and branch. Get live totals, delivery fee info, and an order reference.</p>
+          </div>
+          <div class="step">
+            <b>2</b>
+            <h3>Dining In (Table)</h3>
+            <p>Reserve a table by branch, party size, and time. View your table confirmation details anytime.</p>
+          </div>
+          <div class="step">
+            <b>3</b>
+            <h3>Takeaway</h3>
+            <p>Order ahead for pickup at your preferred branch and get your ready-time estimate.</p>
           </div>
         </div>
-        <div class="gauge" id="gauge" data-status="idle">
-          <p class="gauge-label">portions we can promise</p>
-          <div class="gauge-number" id="portions">—</div>
-          <p class="gauge-status" id="portionStatus">choose a dish</p>
-          <p class="gauge-detail" id="portionDetail"></p>
-          <div class="gauge-bar"><i id="portionBar"></i></div>
+      </div>
+    </section>
+
+    <section id="branches" class="section">
+      <div class="wrap">
+        <h2>Branches &amp; Hours</h2>
+        <p class="lead">Choose your branch in the chat for delivery, dine-in, or takeaway.</p>
+        <div class="branches" id="branchList">
+          <div class="branch"><h3>PECHS</h3><p>Main Shahrah-e-Faisal, PECHS, Karachi</p><span class="pill">Open 24 hours</span></div>
+          <div class="branch"><h3>Gulshan-e-Iqbal</h3><p>Main University Road, Gulshan-e-Iqbal, Karachi</p><span class="pill">Open 24 hours</span></div>
         </div>
       </div>
     </section>
 
-    <section class="section" id="archive">
-      <header class="sec-head reveal">
-        <span class="sec-no">03</span>
-        <h2>The Archive</h2>
-        <p class="sec-note">Search the kitchen notes by meaning.</p>
-      </header>
-      <form class="searchbar reveal" id="searchForm" role="search">
-        <span class="search-slash" aria-hidden="true">/</span>
-        <input id="searchInput" type="search" placeholder="biryani, karahi, something cold…" autocomplete="off" aria-label="Search kitchen notes" />
-        <button type="submit">Search <span aria-hidden="true">→</span></button>
-      </form>
-      <div class="results reveal" id="searchResults" aria-live="polite">
-        <p class="empty">Nothing searched yet. Try “smoky”, “breakfast”, or “chai”.</p>
-      </div>
-    </section>
-
-    <section class="section" id="concierge">
-      <header class="sec-head reveal">
-        <span class="sec-no">04</span>
-        <h2>The Concierge</h2>
-        <p class="sec-note">Grounded in tonight's menu and stock.</p>
-      </header>
-      <div class="chat-shell reveal">
-        <div class="chat-intro">
-          <p class="chat-kicker">Ask the pass</p>
-          <p>Menu advice, availability, low stock — answered from this restaurant's data only.</p>
-          <div class="suggestions" id="suggestions"></div>
-          <p class="model-note">Powered by <b>gpt-oss-120b</b> via Groq. The key never leaves the server.</p>
+    <div class="band">
+      <div class="wrap band-inner">
+        <div>
+          <h2>Hungry or need a table?</h2>
+          <p>Our restaurant concierge is ready in the bottom-right corner.</p>
         </div>
-        <div class="chat">
-          <div class="messages" id="messages">
-            <div class="msg assistant">
-              <span class="msg-label">Concierge</span>
-              <p>Good evening. Ask me what to eat, what's running low, or what we can promise at either branch.</p>
-            </div>
-          </div>
-          <form class="chat-form" id="chatForm">
-            <textarea id="chatInput" rows="1" placeholder="What should I order for two?" maxlength="1000"></textarea>
-            <button type="submit" aria-label="Send message">↑</button>
-          </form>
-          <p class="chat-hint">Enter to send · Shift+Enter for a new line</p>
-        </div>
+        <button class="btn accent" type="button" data-open-chat>Open Concierge</button>
       </div>
-    </section>
-
-    <footer class="foot">
-      <p>Ember &amp; Spice — made over fire.</p>
-      <p class="foot-links">
-        <a href="/docs">API docs</a>
-        <a href="/api/v1/">Endpoints</a>
-        <a href="/health">Health</a>
-      </p>
-    </footer>
+    </div>
   </main>
 
-  <dialog class="sheet" id="dishDialog">
-    <button class="sheet-close" id="dishClose" aria-label="Close">×</button>
-    <div class="sheet-body" id="dishBody"></div>
-  </dialog>
-
-  <div class="ops" id="opsPanel" aria-hidden="true">
-    <div class="ops-head">
-      <h3>Kitchen Ops</h3>
-      <button type="button" id="opsClose" aria-label="Close ops">×</button>
+  <footer>
+    <div class="wrap foot-inner">
+      <span>Ember &amp; Spice</span>
+      <span>Restaurant-only AI Concierge · Delivery · Dining · Takeaway</span>
     </div>
-    <label class="ops-token">Admin token
-      <input id="opsToken" value="change-me" autocomplete="off" />
-    </label>
-    <div class="ops-buttons">
-      <button data-domain="menu">Refresh menu</button>
-      <button data-domain="inventory">Refresh inventory</button>
-      <button data-domain="docs">Refresh docs</button>
-      <button data-domain="all" class="wide">Refresh everything</button>
+  </footer>
+
+  <section class="dashboard-page" id="dashboardPage" hidden>
+    <div class="wrap">
+      <div class="dashboard-title">
+        <div>
+          <span class="eyebrow">CUSTOMER ORDERS</span>
+          <h1>Customer Orders</h1>
+          <p class="lead" id="dashboardWelcome">View orders placed with your customer account.</p>
+        </div>
+        <button class="btn p dashboard-back" id="backHome" type="button">Back to restaurant</button>
+      </div>
+      <div class="dashboard-filters">
+        <label>Order type
+          <select id="orderTypeFilter">
+            <option value="all">All types</option>
+            <option value="delivery">Delivery</option>
+            <option value="dining">Dine-In</option>
+            <option value="takeaway">Takeaway</option>
+          </select>
+        </label>
+        <label>From date <input id="orderDateFrom" type="date" /></label>
+        <label>To date <input id="orderDateTo" type="date" /></label>
+        <button class="chat-pill" id="clearOrderFilters" type="button">Clear filters</button>
+      </div>
+      <p class="dashboard-notice" id="dashboardNotice" role="status" hidden></p>
+      <section class="order-period" id="customerOrdersSection">
+        <h2>Current orders <span id="currentOrderCount" class="pill">0</span></h2>
+        <div class="order-columns">
+          <section class="order-column"><h3>Delivery</h3><div id="currentDelivery"></div></section>
+          <section class="order-column"><h3>Dine-In</h3><div id="currentDining"></div></section>
+          <section class="order-column"><h3>Takeaway</h3><div id="currentTakeaway"></div></section>
+        </div>
+      </section>
+      <section class="order-period">
+        <h2>Previous orders <span id="previousOrderCount" class="pill">0</span></h2>
+        <div class="order-columns">
+          <section class="order-column"><h3>Delivery</h3><div id="previousDelivery"></div></section>
+          <section class="order-column"><h3>Dine-In</h3><div id="previousDining"></div></section>
+          <section class="order-column"><h3>Takeaway</h3><div id="previousTakeaway"></div></section>
+        </div>
+      </section>
     </div>
-    <div class="ops-job" id="opsJob">No job yet.</div>
-  </div>
+  </section>
 
-  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <section class="owner-page" id="ownerPage" hidden>
+    <div class="wrap">
+      <div class="dashboard-title">
+        <div>
+          <span class="eyebrow">OWNER DASHBOARD</span>
+          <h1>Customer Management</h1>
+          <p class="lead">Add, view, update, and delete customer records.</p>
+        </div>
+        <button class="btn p dashboard-back" id="ownerBackHome" type="button">Back to restaurant</button>
+      </div>
+      <section class="owner-editor">
+        <h2 id="ownerFormHeading">Add customer</h2>
+        <form id="ownerCustomerForm">
+          <input id="ownerOriginalCustomerId" type="hidden" />
+          <label>Customer ID
+            <input id="ownerCustomerId" type="text" maxlength="64" required />
+          </label>
+          <label>Name
+            <input id="ownerCustomerName" type="text" maxlength="128" required />
+          </label>
+          <label>Mobile number
+            <input id="ownerCustomerMobile" type="tel" maxlength="32" required />
+          </label>
+          <label>Address
+            <textarea id="ownerCustomerAddress" maxlength="512" rows="3" required></textarea>
+          </label>
+          <div class="customer-data-actions">
+            <button class="btn p" id="ownerSaveCustomer" type="submit">Add customer</button>
+            <button class="btn owner-cancel" id="ownerCancelEdit" type="button" hidden>Cancel edit</button>
+          </div>
+        </form>
+        <p class="customer-data-notice" id="ownerNotice" role="status" hidden></p>
+      </section>
+      <section class="owner-list-section">
+        <h2>All customers <span class="pill" id="ownerCustomerCount">0</span></h2>
+        <p class="dashboard-empty" id="ownerCustomerEmpty" hidden>No customers have registered yet.</p>
+        <div class="owner-customer-table-wrap" hidden>
+          <table class="owner-customer-table">
+            <thead>
+              <tr>
+                <th scope="col">Customer ID</th>
+                <th scope="col">Name</th>
+                <th scope="col">Mobile number</th>
+                <th scope="col">Address</th>
+                <th scope="col">Orders</th>
+                <th scope="col">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="ownerCustomerTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </section>
 
-  <script src="app.js"></script>
+  <section class="owner-login-overlay" id="ownerLoginPanel" role="dialog" aria-modal="true" aria-labelledby="ownerLoginHeading" hidden>
+    <form class="owner-login-card" id="ownerLoginForm">
+      <h2 id="ownerLoginHeading">Owner sign in</h2>
+      <p>Enter the owner password to manage customer records and orders.</p>
+      <label for="ownerPasswordInput">Password</label>
+      <input id="ownerPasswordInput" type="password" autocomplete="current-password" maxlength="256" required />
+      <p class="customer-data-notice error" id="ownerLoginError" role="alert" hidden></p>
+      <div class="customer-data-actions">
+        <button class="btn p" id="ownerLoginSubmit" type="submit">Sign in</button>
+        <button class="btn owner-cancel" id="ownerLoginCancel" type="button">Cancel</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- Floating Chatbot Launcher -->
+  <button class="chat-launcher" id="chatLauncher" type="button" aria-label="Open Restaurant Concierge">
+    <img src="chatbot-logo.svg" alt="" />
+    <span>Chat &amp; Order</span>
+  </button>
+
+  <!-- Chatbot Drawer -->
+  <aside class="chat-widget" id="chatWidget" aria-label="Restaurant Concierge" hidden>
+    <div class="chat-head">
+      <div class="chat-head-info">
+        <img src="chatbot-logo.svg" alt="Concierge Logo" class="chat-avatar" />
+        <div>
+          <strong>Ember &amp; Spice</strong>
+          <small><span class="online-dot"></span> Online</small>
+        </div>
+      </div>
+      <div class="chat-head-actions">
+        <button class="chat-icon-btn" id="chatEditProfile" type="button" title="Sign in">Sign in</button>
+        <button class="chat-icon-btn" id="chatCartBtn" type="button" title="View Cart">🛒<span class="cart-badge" id="chatCartBadge" hidden>0</span></button>
+        <button class="chat-close" id="chatClose" type="button" aria-label="Close chat">&times;</button>
+      </div>
+    </div>
+
+    <!-- Customer sign-in form -->
+    <form class="chat-profile" id="chatProfile">
+      <h4>Welcome to Ember &amp; Spice!</h4>
+      <p>Sign in to order, book a table, and view your order history. New here? Create an account with a customer ID.</p>
+      <p class="profile-error">Demo sign-in is not secure. Anyone with this customer ID and name can view saved profile details and orders; do not enter real contact information.</p>
+      <label>Customer ID
+        <input id="profId" type="text" placeholder="e.g. customer-1042" maxlength="64" required />
+      </label>
+      <label>Name
+        <input id="profName" type="text" placeholder="e.g. Khalid" required />
+      </label>
+      <label>Mobile number (required for new accounts)
+        <input id="profMobile" type="tel" maxlength="32" placeholder="e.g. 03001234567" />
+      </label>
+      <label>Address (required for new accounts)
+        <textarea id="profAddress" maxlength="512" rows="2" placeholder="Your home or contact address"></textarea>
+      </label>
+      <p class="profile-error" id="profileError" role="alert" hidden></p>
+      <div class="chat-profile-actions">
+        <button type="button" class="btn p" id="profileSignIn" style="flex:1;justify-content:center;">Sign in</button>
+        <button type="button" class="btn profile-create" id="profileCreate">Create account</button>
+      </div>
+    </form>
+
+    <div class="chat-quick" id="chatQuick">
+      <button type="button" data-prompt="Show me the menu">Menu</button>
+      <button type="button" data-prompt="Where are your branches and what are your hours?">Branches &amp; hours</button>
+      <button type="button" data-order-prompt="delivery" hidden>Delivery</button>
+      <button type="button" data-order-prompt="dining" hidden>Book Table</button>
+      <button type="button" data-order-prompt="takeaway" hidden>Takeaway</button>
+    </div>
+
+    <div class="chat-messages" id="chatMessages" aria-live="polite"></div>
+
+    <form class="chat-form" id="chatForm">
+      <input id="chatInput" type="text" placeholder="Ask about menu, order, or table..." autocomplete="off" required />
+      <button type="submit" id="chatSend">Send</button>
+    </form>
+  </aside>
+
+  <script src="app.js?v=20261216-owner-password-v1"></script>
 </body>
 </html>

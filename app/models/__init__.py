@@ -1,5 +1,6 @@
 """SQLModel tables."""
 
+from app.models.customer import Customer, CustomerOrder
 from app.models.documents import DocumentChunk, SourceDocument
 from app.models.menu import (
     Addon,
@@ -43,4 +44,6 @@ __all__ = [
     "StockMovement",
     "SourceDocument",
     "DocumentChunk",
+    "Customer",
+    "CustomerOrder",
 ]

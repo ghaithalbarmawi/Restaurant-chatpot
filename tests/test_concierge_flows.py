@@ -286,7 +286,8 @@ def test_terminal_handoff():
         "menu": [{"menu_id": "M-1", "item_name": "Biryani"}],
     }, enabled=True)
     assert decision.action == "handoff"
-    assert decision.reply == TERMINAL_HANDOFF
+    assert "Delivery Order Confirmed" in decision.reply
+    assert "Ref: DEL-" in decision.reply
     assert "+92" not in decision.reply
     assert "call" not in decision.reply.casefold()
     assert "@" not in decision.reply

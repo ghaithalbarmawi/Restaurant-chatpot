@@ -25,7 +25,7 @@ intended for evaluation and local development, not as a production service.
 - [Project layout](#project-layout)
 - [Quick start](#quick-start)
 - [API reference](#api-reference)
-- [Data model](#data-model-20-tables)
+- [Data model](#data-model-22-tables)
 - [Testing](#testing)
 - [Design notes](#design-notes)
 - [Limitations](#limitations--production-notes)
@@ -53,7 +53,7 @@ intended for evaluation and local development, not as a production service.
                                             │ idempotent upserts
                        ┌────────────────────▼─────────────────────┐
                        │       PostgreSQL + pgvector              │
-                       │  20 tables · HNSW index · GIN indexes    │
+                       │  22 tables · HNSW index · GIN indexes    │
                        └────────────────────┬─────────────────────┘
                                             │ async SQLAlchemy 2.x
                        ┌────────────────────▼─────────────────────┐
@@ -92,6 +92,12 @@ intended for evaluation and local development, not as a production service.
 - **Hand-built frontend** — a dependency-free Ember & Spice dashboard served
   at `/ui/`: menu and inventory views, Archive search, kitchen operations and
   a restaurant-focused AI concierge.
+- **Customer order dashboard** — sign in with a customer ID and name, save
+  delivery, date/time-specific dine-in bookings and takeaway orders to
+  PostgreSQL, and view current-day and previous orders by type with date
+  filters. The ID/name sign-in is a demo convenience, not secure
+  authentication; do not use it for private customer data without adding
+  verified authentication.
 - **AI concierge** — Groq chat completions grounded in the live menu, branches
   and branch stock. A server-side scope guard returns a local response to
   unrelated questions without sending them to Groq. The API key stays
@@ -166,14 +172,17 @@ Edit `.env`:
 | `CHUNK_SIZE` | `800` | Document chunk size (characters) |
 | `CHUNK_OVERLAP` | `120` | Chunk overlap (characters) |
 | `ADMIN_TOKEN` | `change-me` | Shared secret for admin endpoints |
+| `OWNER_PASSWORD` | — | Password for the customer-management owner dashboard and API |
 | `ADMIN_JOB_MAX_HISTORY` | `100` | In-memory job retention |
 | `GROQ_API_KEY` | — | Server-side key for the AI concierge (never sent to the browser) |
 | `GROQ_MODEL` | `openai/gpt-oss-120b` | Groq chat model used by the concierge |
 | `CONCIERGE_FLOWS_ENABLED` | `false` | Enable bounded delivery, takeaway and dining flows |
 
-Keep `.env` local and never commit real credentials. Set `ADMIN_TOKEN` to a
-private value before using admin refresh endpoints; the browser Ops panel sends
-this token to the API.
+Keep `.env` local and never commit real credentials. Set `OWNER_PASSWORD` to a
+strong, unique password before using the owner customer dashboard. The owner
+dashboard uses HTTP Basic authentication and keeps the password only in browser
+memory while the owner is signed in. Set `ADMIN_TOKEN` separately for admin
+refresh endpoints.
 
 > For Neon, configure the app with its pooled connection URL. Alembic strips
 > `-pooler` from the host automatically so migrations use a direct connection.
@@ -274,6 +283,38 @@ by the demo, so the concierge must not promise or invent them.
 Menu item filters: `category`, `q` (name search), `catalog_status`
 (`Active` by default, or `all`).
 
+### Customer orders
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `POST` | `/api/v1/customers/register` | Create a demo customer profile |
+| `POST` | `/api/v1/customers/login` | Sign in to an existing demo customer profile |
+| `POST` | `/api/v1/customers/owner/login` | Verify the configured owner password |
+| `GET` | `/api/v1/customers` | List all customers (owner password required) |
+| `GET` | `/api/v1/customers/orders` | List all customer orders (owner password required) |
+| `POST` | `/api/v1/customers` | Add a customer (owner password required) |
+| `PUT` | `/api/v1/customers/{customer_id}` | Update a customer (owner password required) |
+| `DELETE` | `/api/v1/customers/{customer_id}` | Delete a customer and saved order history (owner password required) |
+| `POST` | `/api/v1/orders` | Save a delivery, takeaway or dine-in order |
+| `GET` | `/api/v1/customers/{customer_id}/orders?name=...` | List that customer's orders |
+
+Guests can browse menu prices, ask restaurant questions, and check branch
+information. Creating an account requires a customer ID, name, mobile number,
+and address; signing in unlocks ordering, table reservations, and a dashboard
+showing only that customer's orders. The owner dashboard lists every customer,
+shows their profile data and orders, and allows adding, updating, and deleting
+customer records. Update and delete actions are owner-only. Owner APIs require
+HTTP Basic credentials using the username `owner` and `OWNER_PASSWORD`.
+Requests must use HTTPS in production to protect the password in transit.
+The dashboard separates
+today's orders from earlier ones, groups by service type, and supports order-type
+and date-range filters. Deleting a profile also deletes its saved order history.
+Dine-in bookings also require a valid date (today or later) in `YYYY-MM-DD`
+format and a requested time; both are included in the saved reservation.
+Because this demo login only checks an ID/name pair, it does not protect
+customer data from someone who knows both values. Do not enter real customer
+contact information without adding secure authentication.
+
 ### Inventory
 
 | Method | Path | Description |
@@ -299,7 +340,7 @@ full-text keyword ranking instead.
 
 ### Admin
 
-All admin routes require the header `X-Admin-Token`.
+The separate admin refresh routes require the header `X-Admin-Token`.
 
 | Method | Path | Description |
 | --- | --- | --- |
@@ -345,13 +386,14 @@ slow.
 
 ---
 
-## Data model (20 tables)
+## Data model (22 tables)
 
 | Group | Tables |
 | --- | --- |
 | Menu | `categories`, `menu_items`, `variants`, `addons`, `item_addons`, `item_aliases`, `branch_menu`, `inventory_links`, `deals`, `deal_items`, `allergen_guide`, `service_rules` |
 | Inventory | `suppliers`, `ingredients`, `branches`, `branch_stock`, `recipes`, `stock_movements` |
 | Documents | `source_documents`, `document_chunks` (`VECTOR(1536)`, JSONB metadata) |
+| Customers | `customers`, `customer_orders` (customer profiles and dated order history) |
 
 Baseline row counts:
 
@@ -388,14 +430,15 @@ Coverage by file:
 | `tests/test_health.py` | Health, request IDs, API index, OpenAPI |
 | `tests/test_ingestion.py` | Workbook-derived row counts, computed stock fields, spot checks |
 | `tests/test_menu_api.py` | Menu categories/items/variants/addons/aliases |
+| `tests/test_customer_orders_api.py` | Customer sign-in, saved orders, and history access |
 | `tests/test_inventory_api.py` | Branches and stock endpoints |
 | `tests/test_availability.py` | Exact portion math (including limiting ingredient) |
 | `tests/test_search_api.py` | Search shape, validation, ordering, determinism |
 | `tests/test_admin_api.py` | Auth, lifecycle, `all` domain, concurrency |
 | `tests/test_end_to_end.py` | Cross-layer journeys and refresh isolation |
 
-Tests are read-only against the database; only admin refresh tests trigger
-writes, and ingestion is idempotent so counts remain stable.
+Most tests are read-only against the database. Customer-order API tests create
+and clean up isolated test rows; admin refresh tests also trigger writes.
 
 The repository also contains `scripts/_selfcheck_*.py`, one per phase, used to
 verify each migration/ingestion/API milestone end to end. They are diagnostic

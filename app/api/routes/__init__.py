@@ -1,6 +1,8 @@
 from __future__ import annotations
+
 from fastapi import APIRouter
-from app.api.routes import health, menu, inventory, search, admin, assistant
+
+from app.api.routes import admin, assistant, customers, health, inventory, menu, search
 
 api_router = APIRouter(prefix="/api/v1")
 
@@ -38,6 +40,16 @@ async def api_root() -> dict:
             "admin_job_detail":     "/api/v1/admin/jobs/{job_id}",
             "admin_jobs_list":      "/api/v1/admin/jobs",
             "assistant_chat":       "/api/v1/assistant/chat",
+            "customer_register": "/api/v1/customers/register",
+            "customer_login": "/api/v1/customers/login",
+            "owner_login": "/api/v1/customers/owner/login",
+            "customer_list": "/api/v1/customers",
+            "customer_create": "/api/v1/customers",
+            "customer_update": "/api/v1/customers/{customer_id}",
+            "customer_delete": "/api/v1/customers/{customer_id}",
+            "customer_orders": "/api/v1/customers/{customer_id}/orders",
+            "customer_orders_all": "/api/v1/customers/orders",
+            "create_order": "/api/v1/orders",
         },
     }
 
@@ -48,3 +60,4 @@ api_router.include_router(inventory.router)
 api_router.include_router(search.router)
 api_router.include_router(admin.router)
 api_router.include_router(assistant.router)
+api_router.include_router(customers.router)
